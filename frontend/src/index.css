@@ -1,0 +1,247 @@
+@import "tailwindcss";
+
+:root {
+  --nx-canvas: #F8FAFC;
+  --nx-surface: #FFFFFF;
+  --nx-surface-subtle: #F1F5F9;
+  --nx-ink-primary: #0F172A;
+  --nx-ink-secondary: #334155;
+  --nx-ink-muted: #475569;
+  --nx-border-hairline: #E2E8F0;
+  --nx-border-strong: #CBD5E1;
+  --nx-teal-brand: #0D9488;
+  --nx-teal-action: #0F766E;
+  --nx-teal-hover: #115E59;
+  --nx-sky-accent: #0284C7;
+  --nx-danger: #B91C1C;
+  --nx-font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --nx-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--nx-font-sans);
+    background-color: var(--nx-canvas);
+    color: var(--nx-ink-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #EDF2F7;
+    background-image:
+      radial-gradient(680px circle at 10% 8%, rgba(13, 148, 136, 0.09), transparent 62%),
+      radial-gradient(620px circle at 90% 12%, rgba(2, 132, 199, 0.09), transparent 60%),
+      radial-gradient(540px circle at 55% 92%, rgba(13, 148, 136, 0.05), transparent 65%),
+      radial-gradient(rgba(148, 163, 184, 0.24) 1px, transparent 1px),
+      linear-gradient(180deg, #EDF2F7 0%, #F8FAFC 55%, #F1F5F9 100%);
+    background-size:
+      100% 100%,
+      100% 100%,
+      100% 100%,
+      24px 24px,
+      100% 100%;
+    background-attachment: fixed;
+    color: var(--nx-ink-primary);
+  }
+
+  ::selection {
+    background-color: #CCFBF1;
+    color: #0F172A;
+  }
+
+  /* Custom clinical scrollbar */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #F1F5F9;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #CBD5E1;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94A3B8;
+  }
+}
+
+.font-mono-telemetry {
+  font-family: var(--nx-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-telemetry {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Clinical Glassmorphism & Micro-Interaction Surfaces */
+.glass-panel {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 12px 32px -10px rgba(15, 23, 42, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}
+
+.glass-card-hover {
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+  will-change: transform;
+}
+
+.glass-card-hover:hover {
+  transform: translateY(-4px);
+  border-color: rgba(13, 148, 136, 0.52);
+  box-shadow:
+    0 6px 14px rgba(15, 23, 42, 0.06),
+    0 18px 36px -12px rgba(13, 148, 136, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+@keyframes nx-float-slow {
+  0%, 100% {
+    transform: translate3d(0, 0px, 0);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0);
+  }
+}
+
+@keyframes nx-pulse-glow {
+  0%, 100% {
+    opacity: 0.72;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+.animate-float-slow {
+  animation: nx-float-slow 6.5s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-pulse-glow {
+  animation: nx-pulse-glow 3.2s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass-card-hover,
+  .glass-card-hover:hover {
+    transform: none;
+    transition: none;
+  }
+
+  .animate-float-slow,
+  .animate-pulse-glow {
+    animation: none;
+  }
+}
+
+/* Tumor Class Semantic Badges (WCAG AA+ >= 4.5:1) */
+.tumor-badge-glioma {
+  background-color: #FFF1F2;
+  color: #9F1239;
+  border: 1px solid #FECDD3;
+}
+
+.tumor-badge-meningioma {
+  background-color: #FFFBEB;
+  color: #92400E;
+  border: 1px solid #FDE68A;
+}
+
+.tumor-badge-pituitary {
+  background-color: #F0F9FF;
+  color: #075985;
+  border: 1px solid #BAE6FD;
+}
+
+.tumor-badge-notumor {
+  background-color: #ECFDF5;
+  color: #065F46;
+  border: 1px solid #A7F3D0;
+}
+
+/* Accessible >= 44px Range Slider Touch Targets */
+.nx-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 44px;
+  min-height: 44px;
+  background: transparent;
+  cursor: pointer;
+  margin: 0;
+}
+
+.nx-range:focus-visible {
+  outline: 2px solid #0284C7;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.nx-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: #CBD5E1;
+}
+
+.nx-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  margin-top: -7px;
+  height: 20px;
+  width: 20px;
+  border-radius: 9999px;
+  background: #0F766E;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+}
+
+.nx-range::-moz-range-track {
+  height: 6px;
+  border-radius: 9999px;
+  background: #CBD5E1;
+}
+
+.nx-range::-moz-range-thumb {
+  height: 20px;
+  width: 20px;
+  border-radius: 9999px;
+  background: #0F766E;
+  border: 2px solid #FFFFFF;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.28);
+}
+
+.nx-range-dark::-webkit-slider-runnable-track {
+  background: #334155;
+}
+
+.nx-range-dark::-webkit-slider-thumb {
+  background: #2DD4BF;
+  border: 2px solid #0F172A;
+}
+
+.nx-range-dark::-moz-range-track {
+  background: #334155;
+}
+
+.nx-range-dark::-moz-range-thumb {
+  background: #2DD4BF;
+  border: 2px solid #0F172A;
+}

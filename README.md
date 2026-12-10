@@ -1,0 +1,87 @@
+# NeuroXAI — Explainable Hybrid Deep Learning Platform for Brain MRI Tumor Classification
+
+**NeuroXAI** is a standalone clinical decision-support system for 4-class brain MRI tumor classification (**Glioma**, **Meningioma**, **Pituitary**, and **No-Tumor**). It pairs a dual-branch **EfficientNet-B0 + Vision Transformer (ViT)** network, **Squeeze-and-Excitation Attention Fusion**, and **Grey Wolf Optimization (GWO)** feature selection with **Grad-CAM** spatial localization telemetry, live artifact stress-testing, longitudinal follow-up comparison, and single-page clinical PDF reporting.
+
+---
+
+## Key Clinical Capabilities
+
+- **4-Stage OpenCV MRI Preprocessing:** Grayscale bilinear resize (`224×224`) → Gaussian denoising (`5×5`, `σ = 1.0`) → CLAHE contrast enhancement (`clipLimit = 2.0`, `8×8` grid) → Min–Max normalization (`[0.0, 1.0]`, `float32`).
+- **Collapsible Left-Rail Workstation, Slim Context Header & Interactive Clinician Dropdown:** Responsive desktop collapsible sidebar (`248px` ↔ `76px` with persistent `localStorage` state) and mobile slide-over drawer (`SidebarRail.tsx`), slim context header (`TopContextHeader.tsx`) with `Ctrl+K` command trigger, `Phantoms` shortcut, frosted-glass top-right clinician account dropdown (`Profile & Security`, `Command Palette`, `Admin Control Center`, and signature crimson animated `Sign Out` synchronized with `SidebarRail`), plus an interactive **3D Pre-Scan Command Stage** inside the Workbench.
+- **Multi-Slice Batch Triage, DICOM (`.dcm`) Ingestion, Calibration Phantoms & Lesion Caliper:** Upload up to 10 PNG/JPG/WEBP/BMP images or 12/16-bit `.dcm` DICOM slices (`pydicom`, auto-extracting `MagneticFieldStrength`), or launch 1-click synthetic 256×256 T1-contrast **Calibration Phantoms** (*Glioma*, *Meningioma*, *Pituitary*, *Healthy Cortex*) via `/api/analyze`, inspected with a `2.5×` `MagneticLoupeViewer`, Split-Curtain & Opacity Mixer, synchronized Quad-View, and interactive drag-to-measure **Lesion Caliper ROI** tool (`PATCH /api/scans/{scan_id}/annotations`).
+- **3D Volumetric Brain Localization & Axial/Coronal Slice Scrubber:** Renders an interactive Three.js cortical hemisphere + pulsing tumor beacon (`TiltCard` spring physics + specular sheen across Workbench, Profile, Longitudinal, History, and Benchmarks KPIs + `-45mm..+45mm` slice-plane scrubber) alongside `peak_activation`, tissue-masked `hotspot_coverage_pct` (`> 0.55`), and `primary_quadrant`, embedded with saved caliper ROIs into single-page ReportLab clinical PDF reports.
+- **Sticky Mobile Quick-Action Dock & Responsive Ergonomics:** Desktop (`1440×900`) fits the Pre-Scan 3D Command Stage, Launchpad, Pipeline Strip, and Upload CTA cleanly above the fold (`scrollHeight <= 900px`), while Mobile (`< 1024px`) adds a sticky bottom Quick-Action Dock (`Upload`, `Phantoms`, `3D Brain`, `PDF`).
+- **Dedicated Profile & Google OAuth Managed Security Workspace, Case Bundle ZIP & `Ctrl+K` Command Palette:** Full-page **Profile & Security Workspace** (`ProfileWorkspace.tsx`) with live personal scan activity telemetry, conditional **Google Workspace / OAuth Managed Security Card** (`auth_provider === "google"`, hiding local password forms and linking to `https://myaccount.google.com/security`), MongoDB profile/password updates (`PATCH /api/auth/profile`, `PATCH /api/auth/password`), de-identified ZIP exports (`GET /api/scans/{scan_id}/bundle`), and global `Ctrl+K` workspace/scan navigation.
+- **MongoDB Pooling, TTL Caching & Compression:** Tuned Motor connection pooling, compound query indexes, thread-safe backend/frontend TTL caching (`cache_service.py`), GZip compression, immutable `/uploads` cache headers, and route code-splitting.
+- **Artifact Robustness Stress-Test Lab:** Simulates Gaussian sensor noise, scanner optical blur, and directional patient motion against stored raw scans via `POST /api/scans/{scan_id}/stress-test`.
+- **Longitudinal Follow-Up Comparator:** Side-by-side `Scan A` (Baseline) vs. `Scan B` (Follow-Up) comparison with synchronized pointer reticles, confidence deltas, and volumetric hotspot progression/regression delta badges.
+- **Role-Based Clinical Governance & Google OAuth:** Supports email/password (`bcrypt` + `HS256` JWT) and Google ID Token login (`Continue with Google` wired via `GOOGLE_CLIENT_ID` / `VITE_GOOGLE_CLIENT_ID`), enforcing strict `doctor` own-scan isolation vs. `admin` global audit, peer-review escalation queues, and user activation governance.
+
+---
+
+## Quickstart Setup
+
+### 1. Environment Configuration
+Create `backend/.env` from `backend/.env.example`:
+```env
+MONGODB_URL=mongodb://localhost:27017
+MONGODB_DB_NAME=neuroxai
+JWT_SECRET=replace-with-a-long-random-secret-key
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=720
+GOOGLE_CLIENT_ID=
+ARTIFACTS_DIR=./artifacts
+UPLOADS_DIR=./uploads
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+```
+
+*(Optional for Google Sign-In)* Create `frontend/.env` from `frontend/.env.example`:
+```env
+VITE_API_BASE_URL=http://localhost:8000
+VITE_GOOGLE_CLIENT_ID=
+```
+
+### 2. Offline Model Training & Artifact Export
+Currently the live server shows **`Model Pending`** until trained weights are exported. When your Kaggle Brain MRI dataset is ready, run this single training command to populate `backend/artifacts/` (`brain_hybrid_model.keras`, `gwo_mask.npy`, `gwo_classifier.pkl`, `benchmarks.json`) and switch the live backend to **`Model Ready`**:
+
+```powershell
+pip install -r training/requirements.txt
+python training/train.py --dataset "<PATH_TO_BRAIN_MRI_DATASET>" --train-per-class 1300 --epochs 30 --batch-size 16 --gwo-iters 20 --gwo-wolves 12 --output-dir backend/artifacts
+```
+
+### 3. Single-Terminal Backend + In-Process AI Runtime
+```powershell
+cd backend
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+The FastAPI server starts on `http://localhost:8000`, connects to MongoDB (`neuroxai`), seeds the default administrator if absent, mounts `/uploads` statically, and loads `backend/artifacts/` in-process.
+
+### 4. Frontend Development Server
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+Open `http://localhost:5173`.
+
+### Default Administrator Credentials
+- **Email:** `admin@neuroxai.local`
+- **Password:** `Admin@NeuroXAI2026`
+- **Doctor Accounts:** Register directly on the `Doctor Registration` tab or sign in via `Continue with Google` (when `GOOGLE_CLIENT_ID` / `VITE_GOOGLE_CLIENT_ID` are configured).
+
+---
+
+## Verification Commands
+```powershell
+# Backend unit & API integration tests
+python -m pytest backend/tests -v
+
+# Live full-stack Playwright Chromium E2E audit
+python backend/tests/verify_phase16_e2e.py
+
+# Frontend typecheck & production bundle
+cd frontend
+npx tsc --noEmit
+npm run build
+```

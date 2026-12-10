@@ -1,0 +1,28 @@
+# Python & Virtual Environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment & Secrets
+.env
+.env.*
+
+# Frontend
+node_modules/
+frontend/dist/
+
+# Uploads & Runtime Disk Storage
+backend/uploads/*/*
+!backend/uploads/*/.gitkeep
+
+# Training Cache & Large Model Weights
+training/cache/
+*.keras
+*.h5
+
+# OS & Editor Artifacts
+.DS_Store
+Thumbs.db
