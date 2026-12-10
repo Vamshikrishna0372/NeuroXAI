@@ -439,25 +439,69 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                         console_errors.append(f"{txt} ({loc_url})" if loc_url else txt)
 
                 def _on_response(resp: Response) -> None:
-                    if resp.status >= 500:
+                    if resp.status >= 400:
+                        if frontend_port != 5173 and "accounts.google.com" in resp.url:
+                            return
                         server_500s.append(f"{resp.status} {resp.url}")
 
                 page.on("console", _on_console)
                 page.on("response", _on_response)
 
-                # 1. Auth Portal (Desktop 1440x900 & Mobile 390x844)
+                # 1. Executive Landing Page (1440x900, 390x844, 360x800) & Mobile-First Auth Portal
                 page.goto(f"{frontend_base}/", wait_until="networkidle")
+                page.get_by_text("Precision Brain MRI Tumor Classification").wait_for(timeout=8000)
+                _assert_no_horizontal_overflow(page, "Landing Desktop 1440x900")
+                _assert_visible_buttons_touch_target(page, "Landing Desktop 1440x900")
+                page.get_by_role("group", name="Landing 3D Lesion Focus Presets").get_by_role(
+                    "button", name="Meningioma"
+                ).click()
+                page.get_by_text("Meningioma • 16.2% COV").wait_for(timeout=5000)
+
+                for mob_label, mob_vp in [("390x844", {"width": 390, "height": 844}), ("360x800", {"width": 360, "height": 800})]:
+                    page.set_viewport_size(mob_vp)
+                    page.wait_for_timeout(150)
+                    _assert_no_horizontal_overflow(page, f"Landing Mobile {mob_label}")
+                    _assert_visible_buttons_touch_target(page, f"Landing Mobile {mob_label}")
+
+                # Enter Auth Portal via header Sign In button and verify above-the-fold order-1 mobile Auth card
+                page.get_by_role("button", name="Sign In", exact=True).click()
+                page.locator("#auth-email").wait_for(timeout=5000)
+
+                for mob_label, mob_vp in [("390x844", {"width": 390, "height": 844}), ("360x800", {"width": 360, "height": 800})]:
+                    page.set_viewport_size(mob_vp)
+                    page.wait_for_timeout(220)
+                    _assert_no_horizontal_overflow(page, f"AuthPortal Mobile {mob_label}")
+                    _assert_visible_buttons_touch_target(page, f"AuthPortal Mobile {mob_label}")
+                    mob_auth_pos = page.evaluate(
+                        """() => {
+                            const ih = window.innerHeight;
+                            const authSec = document.querySelector("section[aria-label='Clinician Authentication']");
+                            const ovSec = document.querySelector("section[aria-label='NeuroXAI Architecture Overview']");
+                            const emailEl = document.querySelector("#auth-email");
+                            const passEl = document.querySelector("#auth-password");
+                            const submitBtn = document.querySelector("section[aria-label='Clinician Authentication'] button[type='submit']");
+                            return {
+                                ih,
+                                authFirst: Boolean(authSec && ovSec && authSec.getBoundingClientRect().top < ovSec.getBoundingClientRect().top),
+                                emailAbove: Boolean(emailEl && emailEl.getBoundingClientRect().bottom <= ih),
+                                passAbove: Boolean(passEl && passEl.getBoundingClientRect().bottom <= ih),
+                                submitBottom: submitBtn ? Math.round(submitBtn.getBoundingClientRect().bottom) : -1,
+                                submitAbove: Boolean(submitBtn && submitBtn.getBoundingClientRect().bottom <= ih),
+                            };
+                        }"""
+                    )
+                    assert mob_auth_pos["authFirst"], f"Auth card must render first on mobile {mob_label}: {mob_auth_pos}"
+                    assert mob_auth_pos["emailAbove"] and mob_auth_pos["passAbove"] and mob_auth_pos["submitAbove"], (
+                        f"Auth form must fit 100% above fold on mobile {mob_label}: {mob_auth_pos}"
+                    )
+
+                # Admin Login on Desktop & Verify SidebarRail + TopContextHeader + 3D Pre-Scan Stage
+                page.set_viewport_size({"width": 1440, "height": 900})
                 _assert_no_horizontal_overflow(page, "AuthPortal Desktop 1440x900")
                 _assert_visible_buttons_touch_target(page, "AuthPortal Desktop 1440x900")
                 page.get_by_role("button", name="2 EfficientNet-B0").click()
                 page.get_by_text("Branch A: Local Spatial CNN Extractor").wait_for(timeout=5000)
 
-                page.set_viewport_size({"width": 390, "height": 844})
-                _assert_no_horizontal_overflow(page, "AuthPortal Mobile 390x844")
-                _assert_visible_buttons_touch_target(page, "AuthPortal Mobile 390x844")
-
-                # Admin Login on Desktop & Verify SidebarRail + TopContextHeader + 3D Pre-Scan Stage
-                page.set_viewport_size({"width": 1440, "height": 900})
                 page.fill("#auth-email", "admin@neuroxai.local")
                 page.fill("#auth-password", "Admin@NeuroXAI2026")
                 page.get_by_role("button", name="Sign In to NeuroXAI").click()
@@ -653,8 +697,34 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
 
                 page.get_by_role("button", name="Admin Control").click()
                 page.get_by_text("Admin Control Center & Clinical Audit").wait_for(timeout=15000)
+                page.get_by_text("Model Artifacts & In-Process Runtime Status").wait_for(timeout=8000)
+                page.get_by_role("button", name="Reload Model Artifacts").click()
+                page.get_by_text("Model artifacts reloaded in-process").wait_for(timeout=10000)
+                page.fill("#admin-user-search", "admin@neuroxai.local")
+                page.get_by_text("System Administrator").first.wait_for(timeout=5000)
+                page.fill("#admin-user-search", "")
+                page.fill("#admin-scan-search", "PT-DICOM-E2E")
+                page.locator("section[aria-label='Global Scan Audit Ledger'] >> text=PT-DICOM-E2E >> visible=true").first.wait_for(timeout=5000)
                 _assert_no_horizontal_overflow(page, "Admin Control Desktop")
-                print(f"[PASS] History mobile audit, Benchmarks ({chart_count} charts) & Admin Control verified.")
+                _assert_visible_buttons_touch_target(page, "Admin Control Desktop")
+
+                # Verify Admin Control Center on Mobile 390x844 & 360x800 stacked cards
+                for mob_label, mob_vp in [("390x844", {"width": 390, "height": 844}), ("360x800", {"width": 360, "height": 800})]:
+                    page.set_viewport_size(mob_vp)
+                    page.wait_for_timeout(150)
+                    _assert_no_horizontal_overflow(page, f"Admin Control Mobile {mob_label}")
+                    _assert_visible_buttons_touch_target(page, f"Admin Control Mobile {mob_label}")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.fill("#admin-scan-search", "PT-DICOM-E2E")
+                del_btn = page.locator("button[aria-label^='Delete scan SCN-']:visible").first
+                del_btn.wait_for(timeout=5000)
+                del_btn.click()
+                confirm_btn = page.locator("button[aria-label^='Confirm delete scan SCN-']:visible").first
+                confirm_btn.wait_for(timeout=5000)
+                confirm_btn.click()
+                page.get_by_text("cleaned 3 disk artifact(s)").wait_for(timeout=10000)
+                page.fill("#admin-scan-search", "")
+                print(f"[PASS] History mobile audit, Benchmarks ({chart_count} charts) & Full Admin Control Center verified.")
 
                 # 6. Warm cached API latency measurement (< 150ms on cached route)
                 warm_overview_ms = page.evaluate(
@@ -823,8 +893,8 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
 
             assert not page_errors, f"Uncaught page errors: {page_errors}"
             assert not console_errors, f"Console errors: {console_errors}"
-            assert not server_500s, f"HTTP >=500 responses: {server_500s}"
-            print("[PASS] Zero pageerrors, zero console errors, zero HTTP 500 responses.")
+            assert not server_500s, f"Failed HTTP >=400 responses on valid flows: {server_500s}"
+            print("[PASS] Zero pageerrors, zero console errors, zero HTTP >=400 responses.")
             print("VERDICT: PASS")
             return 0
         finally:

@@ -13,7 +13,7 @@ import {
   UserCog,
   X,
 } from "lucide-react";
-import { apiClient } from "../lib/api";
+import { apiClient, subscribeServerWakeState } from "../lib/api";
 import type { HealthStatus, UserResponse, WorkspaceTab } from "../types/api";
 
 interface SidebarRailProps {
@@ -92,7 +92,14 @@ export function SidebarRail({
 }: SidebarRailProps) {
   const [health, setHealth] = useState<HealthStatus | null>(null);
   const [healthOffline, setHealthOffline] = useState(false);
+  const [serverWaking, setServerWaking] = useState(false);
   const shouldReduceMotion = useReducedMotion();
+
+  useEffect(() => {
+    return subscribeServerWakeState((state) => {
+      setServerWaking(state.status === "waking");
+    });
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -133,11 +140,13 @@ export function SidebarRail({
     (item) => !item.adminOnly || user.role === "admin"
   );
 
-  const healthDotClass = healthOffline
-    ? "bg-rose-600"
-    : health?.model_loaded
-      ? "bg-[#0D9488]"
-      : "bg-amber-500";
+  const healthDotClass = serverWaking
+    ? "bg-sky-500 animate-pulse"
+    : healthOffline
+      ? "bg-rose-600"
+      : health?.model_loaded
+        ? "bg-[#0D9488]"
+        : "bg-amber-500";
 
   const storageTag =
     health?.storage_mode === "mongodb_atlas"
@@ -146,11 +155,13 @@ export function SidebarRail({
         ? "Mongo"
         : "Mem";
 
-  const modelStatusText = healthOffline
-    ? "API Offline"
-    : health?.model_loaded
-      ? `Model Ready (${health.selected_features}/${health.total_features})`
-      : "API Online • Model Pending";
+  const modelStatusText = serverWaking
+    ? "Waking Inference Server..."
+    : healthOffline
+      ? "API Offline"
+      : health?.model_loaded
+        ? `Model Ready (${health.selected_features}/${health.total_features})`
+        : "API Online • Model Pending";
 
   const dbPingText =
     !healthOffline && health?.database_connected && typeof health.db_ping_ms === "number"
@@ -313,15 +324,19 @@ export function SidebarRail({
             onClick={onLogout}
             title={isCollapsed ? "Sign Out" : undefined}
             aria-label="Sign Out"
-            className="group inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-rose-200/80 bg-rose-50/90 px-3 text-xs font-semibold text-rose-600 transition-all duration-200 hover:border-rose-600 hover:bg-rose-600 hover:text-white hover:shadow-[0_8px_20px_-4px_rgba(225,29,72,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+            className={`group flex min-h-[44px] w-full cursor-pointer items-center rounded-xl border border-rose-500/30 bg-gradient-to-r from-rose-500/10 via-red-500/10 to-rose-600/15 px-3 text-xs font-semibold tracking-tight text-rose-700 transition-all duration-200 hover:border-rose-600 hover:from-rose-600 hover:to-red-700 hover:text-white hover:shadow-[0_10px_24px_-6px_rgba(225,29,72,0.5)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 ${
+              isCollapsed ? "justify-center" : "justify-between gap-2"
+            }`}
           >
-            <LogOut
-              className={`h-4 w-4 shrink-0 transition-transform duration-200 ${
-                isCollapsed ? "group-hover:scale-110" : "group-hover:translate-x-1"
-              }`}
-              aria-hidden="true"
-            />
             {!isCollapsed && <span>Sign Out</span>}
+            <span className="flex items-center justify-center rounded-lg bg-rose-500/15 p-1 transition-colors duration-200 group-hover:bg-white/20">
+              <LogOut
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-200 ${
+                  isCollapsed ? "group-hover:scale-110" : "group-hover:translate-x-[3px]"
+                }`}
+                aria-hidden="true"
+              />
+            </span>
           </motion.button>
         </div>
       </div>

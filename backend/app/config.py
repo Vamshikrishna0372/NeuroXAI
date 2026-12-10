@@ -35,7 +35,21 @@ class Settings(BaseSettings):
     ARTIFACTS_DIR: Path = BACKEND_ROOT / "artifacts"
     UPLOADS_DIR: Path = BACKEND_ROOT / "uploads"
 
-    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    FRONTEND_ORIGINS: str = (
+        "https://neuro-xai-five.vercel.app,"
+        "http://localhost:5173,"
+        "http://127.0.0.1:5173,"
+        "http://localhost:4173,"
+        "http://127.0.0.1:4173"
+    )
+    CORS_ORIGINS: str = ""
+
+    @field_validator("GOOGLE_CLIENT_ID", mode="before")
+    @classmethod
+    def _clean_google_client_id(cls, value: object) -> str:
+        if value is None:
+            return ""
+        return str(value).strip().strip("\"'")
 
     @field_validator("ARTIFACTS_DIR", "UPLOADS_DIR", mode="before")
     @classmethod
@@ -58,8 +72,19 @@ class Settings(BaseSettings):
         return self.UPLOADS_DIR / "gradcam"
 
     @property
+    def cors_origins(self) -> List[str]:
+        raw_sources = [self.FRONTEND_ORIGINS, self.CORS_ORIGINS]
+        origins: List[str] = []
+        for source in raw_sources:
+            for item in source.split(","):
+                cleaned = item.strip().strip("\"'").rstrip("/")
+                if cleaned and cleaned not in origins:
+                    origins.append(cleaned)
+        return origins
+
+    @property
     def cors_origins_list(self) -> List[str]:
-        return [origin.strip() for origin in self.CORS_ORIGINS.split(",") if origin.strip()]
+        return self.cors_origins
 
     def ensure_directories(self) -> None:
         """Create required artifacts and upload subdirectories if missing."""

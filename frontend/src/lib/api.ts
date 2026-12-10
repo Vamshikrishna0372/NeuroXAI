@@ -1,5 +1,7 @@
 import type {
+  AdminArtifactsStatusResponse,
   AdminOverview,
+  AdminScanDeleteResponse,
   AdminUserItem,
   BenchmarksData,
   ClinicalNotesUpdateRequest,
@@ -16,16 +18,58 @@ import type {
   UserLoginPayload,
   UserRegisterPayload,
   UserResponse,
+  UserRole,
+  UserRoleUpdateResponse,
   UserStatusToggleResponse,
 } from "../types/api";
 import { sessionStorageSync } from "./storage";
 
-const ENV_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
-const USE_LOCAL_VITE_PROXY =
-  typeof window !== "undefined" &&
-  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") &&
-  (ENV_BASE_URL === "http://localhost:8000" || ENV_BASE_URL === "http://127.0.0.1:8000");
-const RAW_BASE_URL = USE_LOCAL_VITE_PROXY ? "" : ENV_BASE_URL;
+const DEFAULT_PRODUCTION_API_URL = "https://neuroxai-v0vt.onrender.com";
+
+function resolveApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  const isLocalBrowser =
+    typeof window !== "undefined" &&
+    (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+  const pointsToLocalBackend = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(configured);
+
+  if (isLocalBrowser) {
+    // Route local dev/preview cleanly through Vite's /api and /uploads proxy unless overridden to remote
+    return !configured || pointsToLocalBackend ? "" : configured;
+  }
+
+  // Non-localhost deployments (Vercel production & previews): never target localhost
+  if (configured && !pointsToLocalBackend) {
+    return configured;
+  }
+  return DEFAULT_PRODUCTION_API_URL;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
+
+export type ServerWakeStatus = "idle" | "waking" | "ready" | "offline";
+type ServerWakeListener = (state: { status: ServerWakeStatus; message: string | null }) => void;
+const wakeListeners = new Set<ServerWakeListener>();
+let currentWakeState: { status: ServerWakeStatus; message: string | null } = {
+  status: "idle",
+  message: null,
+};
+
+function notifyWakeState(status: ServerWakeStatus, message: string | null): void {
+  if (currentWakeState.status === status && currentWakeState.message === message) return;
+  currentWakeState = { status, message };
+  for (const listener of wakeListeners) {
+    listener(currentWakeState);
+  }
+}
+
+export function subscribeServerWakeState(listener: ServerWakeListener): () => void {
+  wakeListeners.add(listener);
+  listener(currentWakeState);
+  return () => {
+    wakeListeners.delete(listener);
+  };
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -48,10 +92,10 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 
 export function buildApiUrl(path: string): string {
   const normalized = path.startsWith("/") ? path : `/${path}`;
-  return RAW_BASE_URL ? `${RAW_BASE_URL}${normalized}` : normalized;
+  return API_BASE_URL ? `${API_BASE_URL}${normalized}` : normalized;
 }
 
-export function resolveAssetUrl(relativeOrAbsoluteUrl: string): string {
+export function resolveMediaUrl(relativeOrAbsoluteUrl: string): string {
   if (!relativeOrAbsoluteUrl) return "";
   if (
     relativeOrAbsoluteUrl.startsWith("http://") ||
@@ -63,8 +107,10 @@ export function resolveAssetUrl(relativeOrAbsoluteUrl: string): string {
   const normalized = relativeOrAbsoluteUrl.startsWith("/")
     ? relativeOrAbsoluteUrl
     : `/${relativeOrAbsoluteUrl}`;
-  return RAW_BASE_URL ? `${RAW_BASE_URL}${normalized}` : normalized;
+  return API_BASE_URL ? `${API_BASE_URL}${normalized}` : normalized;
 }
+
+export const resolveAssetUrl = resolveMediaUrl;
 
 async function extractErrorDetail(response: Response): Promise<string> {
   try {
@@ -146,17 +192,49 @@ async function requestJson<T>(path: string, options: RequestOptions = {}): Promi
       mergedHeaders.set("Authorization", `Bearer ${token}`);
     }
 
-    let response: Response;
-    try {
-      response = await fetch(buildApiUrl(path), {
-        ...rest,
-        headers: mergedHeaders,
-      });
-    } catch {
-      throw new ApiError(
-        0,
-        "Unable to reach NeuroXAI backend server. Ensure uvicorn is running on port 8000."
-      );
+    let response: Response | null = null;
+    const isIdempotentGet = method === "GET";
+    const retryDelaysMs = isIdempotentGet ? [3000, 6000, 9000] : [3000];
+    const maxAttempts = retryDelaysMs.length + 1;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        const res = await fetch(buildApiUrl(path), {
+          ...rest,
+          headers: mergedHeaders,
+        });
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retryDelaysMs.length) {
+          notifyWakeState(
+            "waking",
+            "Waking clinical inference server (cold start may take 30–50s on first request)..."
+          );
+          await new Promise((resolve) => window.setTimeout(resolve, retryDelaysMs[attempt]));
+          continue;
+        }
+        response = res;
+        notifyWakeState("ready", null);
+        break;
+      } catch {
+        if (attempt < retryDelaysMs.length) {
+          notifyWakeState(
+            "waking",
+            "Waking clinical inference server (cold start may take 30–50s on first request)..."
+          );
+          await new Promise((resolve) => window.setTimeout(resolve, retryDelaysMs[attempt]));
+          continue;
+        }
+        notifyWakeState("offline", "Clinical server unavailable");
+        const hint =
+          typeof window !== "undefined" &&
+          (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1")
+            ? "Unable to reach NeuroXAI backend server. Ensure uvicorn is running on port 8000 or wait for startup."
+            : "Unable to reach NeuroXAI clinical server (cold start can take 30–50s). Please retry in a few seconds.";
+        throw new ApiError(0, hint);
+      }
+    }
+
+    if (!response) {
+      throw new ApiError(503, "NeuroXAI backend did not respond in time.");
     }
 
     if (!response.ok) {
@@ -431,6 +509,47 @@ export const apiClient = {
       { method: "PATCH" }
     );
     invalidateCacheByPrefix("GET:/api/admin/");
+    return res;
+  },
+
+  async updateAdminUserRole(
+    userId: string,
+    role: UserRole
+  ): Promise<UserRoleUpdateResponse> {
+    const res = await requestJson<UserRoleUpdateResponse>(
+      `/api/admin/users/${encodeURIComponent(userId)}/role`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      }
+    );
+    invalidateCacheByPrefix("GET:/api/admin/");
+    return res;
+  },
+
+  async deleteAdminScan(scanId: string): Promise<AdminScanDeleteResponse> {
+    const res = await requestJson<AdminScanDeleteResponse>(
+      `/api/admin/scans/${encodeURIComponent(scanId)}`,
+      { method: "DELETE" }
+    );
+    invalidateCacheByPrefix("GET:/api/history");
+    invalidateCacheByPrefix("GET:/api/scans/");
+    invalidateCacheByPrefix("GET:/api/admin/");
+    return res;
+  },
+
+  getAdminArtifacts(): Promise<AdminArtifactsStatusResponse> {
+    return requestJson<AdminArtifactsStatusResponse>("/api/admin/artifacts", {
+      method: "GET",
+    });
+  },
+
+  async reloadAdminArtifacts(): Promise<AdminArtifactsStatusResponse> {
+    const res = await requestJson<AdminArtifactsStatusResponse>("/api/admin/artifacts/reload", {
+      method: "POST",
+    });
+    invalidateCacheByPrefix("GET:/api/admin/");
+    invalidateCacheByPrefix("GET:/api/benchmarks");
     return res;
   },
 };

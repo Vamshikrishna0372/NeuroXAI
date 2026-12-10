@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 from typing import Any, Dict
 
@@ -35,6 +36,7 @@ from app.security import (
 from app.services.cache_service import invalidate_admin_cache
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -133,28 +135,40 @@ async def authenticate_with_google(
 ) -> TokenResponse:
     """Cryptographically verify a Google ID token and issue a NeuroXAI Bearer JWT."""
     settings = get_settings()
-    client_id = settings.GOOGLE_CLIENT_ID.strip()
+    client_id = settings.GOOGLE_CLIENT_ID.strip().strip("\"'")
     if not client_id:
+        logger.warning("Google OAuth rejected: reason=missing_client_id")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Google OAuth is not configured on the backend (GOOGLE_CLIENT_ID is empty).",
         )
 
+    token_str = (payload.credential or payload.id_token or "").strip()
     try:
         id_info = await asyncio.to_thread(
             id_token.verify_oauth2_token,
-            payload.credential,
+            token_str,
             google_requests.Request(),
             client_id,
+            clock_skew_in_seconds=10,
         )
     except Exception as exc:
+        err_lower = str(exc).lower()
+        reason = "audience_mismatch" if ("audience" in err_lower or "aud" in err_lower) else "invalid_token"
+        logger.warning("Google OAuth rejected: reason=%s", reason)
+        detail_msg = (
+            "Google Client ID audience mismatch. Verify GOOGLE_CLIENT_ID matches VITE_GOOGLE_CLIENT_ID."
+            if reason == "audience_mismatch"
+            else "Invalid or expired Google ID token."
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired Google ID token.",
+            detail=detail_msg,
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
     if not id_info.get("email_verified") or not id_info.get("email"):
+        logger.warning("Google OAuth rejected: reason=email_unverified")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Google account email is not verified.",
@@ -170,6 +184,7 @@ async def authenticate_with_google(
 
     if user_doc is not None:
         if not user_doc.get("is_active", False):
+            logger.warning("Google OAuth rejected: reason=account_deactivated")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="User account is deactivated. Contact an administrator.",

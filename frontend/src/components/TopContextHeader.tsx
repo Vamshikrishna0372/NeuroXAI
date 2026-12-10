@@ -302,7 +302,7 @@ export function TopContextHeader({
                     )}
                   </div>
 
-                  {/* Divider + Signature Crimson Animated Sign Out */}
+                  {/* Divider + Executive Clinical Crimson Animated Sign Out */}
                   <div className="my-1.5 h-px bg-slate-200/80" />
 
                   <motion.button
@@ -313,13 +313,15 @@ export function TopContextHeader({
                       setMenuOpen(false);
                       onLogout();
                     }}
-                    className="group flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-xl border border-rose-200/80 bg-rose-50/90 px-3 text-xs font-semibold text-rose-600 transition-all duration-200 hover:border-rose-600 hover:bg-rose-600 hover:text-white hover:shadow-[0_8px_20px_-4px_rgba(225,29,72,0.45)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
+                    className="group flex min-h-[44px] w-full cursor-pointer items-center justify-between rounded-xl border border-rose-500/30 bg-gradient-to-r from-rose-500/10 via-red-500/10 to-rose-600/15 px-3 text-xs font-semibold tracking-tight text-rose-700 transition-all duration-200 hover:border-rose-600 hover:from-rose-600 hover:to-red-700 hover:text-white hover:shadow-[0_10px_24px_-6px_rgba(225,29,72,0.5)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500"
                   >
                     <span>Sign Out</span>
-                    <LogOut
-                      className="h-4 w-4 shrink-0 transition-transform duration-200 group-hover:translate-x-1"
-                      aria-hidden="true"
-                    />
+                    <span className="flex items-center justify-center rounded-lg bg-rose-500/15 p-1 transition-colors duration-200 group-hover:bg-white/20">
+                      <LogOut
+                        className="h-3.5 w-3.5 shrink-0 transition-transform duration-200 group-hover:translate-x-[3px]"
+                        aria-hidden="true"
+                      />
+                    </span>
                   </motion.button>
                 </motion.div>
               )}

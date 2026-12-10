@@ -31,11 +31,19 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    },
     proxy: apiProxy,
   },
   preview: {
     port: 5173,
     strictPort: true,
+    headers: {
+      "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+    },
     proxy: apiProxy,
   },
 });

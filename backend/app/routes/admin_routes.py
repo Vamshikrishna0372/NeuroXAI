@@ -16,8 +16,13 @@ from app.database import get_database
 from app.ml.predictor import NeuroXAIPredictor, get_predictor
 from app.routes.scan_routes import serialize_scan_doc
 from app.schemas import (
+    AdminArtifactsStatusResponse,
     AdminOverviewResponse,
+    AdminScanDeleteResponse,
     AdminUserItemResponse,
+    ArtifactFileStatus,
+    UserRoleUpdateRequest,
+    UserRoleUpdateResponse,
     UserStatusToggleResponse,
 )
 from app.security import require_admin, require_doctor_or_admin
@@ -26,6 +31,7 @@ from app.services.cache_service import (
     benchmarks_cache,
     invalidate_admin_cache,
 )
+from app.services.storage_service import StorageService, get_storage_service
 
 admin_router = APIRouter(prefix="/api/admin", tags=["Admin Governance"])
 benchmarks_router = APIRouter(prefix="/api", tags=["Benchmarks"])
@@ -111,6 +117,7 @@ async def list_all_users(
                 email=str(user["email"]),
                 role=str(user["role"]),  # type: ignore[arg-type]
                 specialization=str(user.get("specialization") or "Neuroradiology"),
+                auth_provider=str(user.get("auth_provider") or "local"),
                 is_active=bool(user.get("is_active", True)),
                 scan_count=counts_by_user.get(uid, 0),
                 created_at=user.get("created_at") or datetime.now(timezone.utc),
@@ -163,6 +170,125 @@ async def toggle_user_active_status(
         is_active=new_status,
         message=f"Account {target_user['email']} has been {action_label}.",
     )
+
+
+@admin_router.patch("/users/{user_id}/role", response_model=UserRoleUpdateResponse)
+async def update_user_role(
+    user_id: str,
+    payload: UserRoleUpdateRequest,
+    current_user: Dict[str, Any] = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+) -> UserRoleUpdateResponse:
+    """Promote or demote a clinician/admin role (self-demotion blocked)."""
+    try:
+        target_oid = ObjectId(user_id)
+    except (InvalidId, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid user identifier.",
+        ) from exc
+
+    if str(target_oid) == current_user.get("id") and payload.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Administrators cannot demote their own active session account.",
+        )
+
+    target_user = await db["users"].find_one({"_id": target_oid})
+    if target_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"User '{user_id}' not found.",
+        )
+
+    await db["users"].update_one(
+        {"_id": target_oid},
+        {"$set": {"role": payload.role}},
+    )
+    invalidate_admin_cache()
+
+    return UserRoleUpdateResponse(
+        id=str(target_oid),
+        email=str(target_user["email"]),
+        role=payload.role,
+        message=f"Updated role for {target_user['email']} to {payload.role.upper()}.",
+    )
+
+
+@admin_router.delete("/scans/{scan_id}", response_model=AdminScanDeleteResponse)
+async def admin_delete_scan(
+    scan_id: str,
+    current_user: Dict[str, Any] = Depends(require_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    storage: StorageService = Depends(get_storage_service),
+) -> AdminScanDeleteResponse:
+    """Delete a scan record from MongoDB and remove its PNG artifacts from local disk."""
+    deleted_doc = await db["scans"].find_one_and_delete({"scan_id": scan_id})
+    if deleted_doc is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Scan '{scan_id}' not found.",
+        )
+
+    deleted_files = 0
+    try:
+        deleted_files = storage.delete_scan_images(scan_id)
+    except ValueError:
+        deleted_files = 0
+
+    invalidate_admin_cache()
+    return AdminScanDeleteResponse(
+        scan_id=scan_id,
+        deleted_files=deleted_files,
+        message=f"Deleted scan {scan_id} from MongoDB and cleaned {deleted_files} disk artifact(s).",
+    )
+
+
+def _build_artifacts_status(predictor: NeuroXAIPredictor) -> AdminArtifactsStatusResponse:
+    art_dir = predictor.artifacts_dir
+    expected_files = (
+        "brain_hybrid_model.keras",
+        "gwo_mask.npy",
+        "gwo_classifier.pkl",
+        "benchmarks.json",
+    )
+    items: List[ArtifactFileStatus] = []
+    for fname in expected_files:
+        fpath = art_dir / fname
+        exists = fpath.is_file()
+        size_bytes = fpath.stat().st_size if exists else 0
+        items.append(ArtifactFileStatus(filename=fname, exists=exists, size_bytes=size_bytes))
+
+    return AdminArtifactsStatusResponse(
+        model_loaded=predictor.is_loaded,
+        selected_features=predictor.selected_features_count,
+        total_features=predictor.total_features_count,
+        artifacts_dir=str(art_dir.name),
+        load_error=predictor.load_error,
+        files=items,
+    )
+
+
+@admin_router.get("/artifacts", response_model=AdminArtifactsStatusResponse)
+async def get_admin_artifacts_status(
+    current_user: Dict[str, Any] = Depends(require_admin),
+    predictor: NeuroXAIPredictor = Depends(get_predictor),
+) -> AdminArtifactsStatusResponse:
+    """Inspect model artifacts directory and in-process predictor status."""
+    return _build_artifacts_status(predictor)
+
+
+@admin_router.post("/artifacts/reload", response_model=AdminArtifactsStatusResponse)
+async def reload_admin_artifacts(
+    current_user: Dict[str, Any] = Depends(require_admin),
+    predictor: NeuroXAIPredictor = Depends(get_predictor),
+) -> AdminArtifactsStatusResponse:
+    """Reload trained Keras + GWO artifacts in-process from artifacts directory."""
+    settings = get_settings()
+    predictor.load(settings.ARTIFACTS_DIR)
+    invalidate_admin_cache()
+    benchmarks_cache.clear()
+    return _build_artifacts_status(predictor)
 
 
 @benchmarks_router.get("/benchmarks")

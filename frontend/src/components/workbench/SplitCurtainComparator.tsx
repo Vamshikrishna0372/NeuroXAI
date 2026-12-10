@@ -550,7 +550,7 @@ export function SplitCurtainComparator({
               ))}
             </div>
 
-            <div className="flex min-w-0 w-full flex-1 items-center gap-2 sm:w-auto sm:min-w-[200px] sm:max-w-xs">
+            <div className="flex basis-full items-center gap-2 sm:basis-auto sm:flex-1 sm:min-w-[200px] sm:max-w-xs">
               <label
                 htmlFor="caliper-roi-label"
                 className="shrink-0 text-xs font-semibold text-slate-700"

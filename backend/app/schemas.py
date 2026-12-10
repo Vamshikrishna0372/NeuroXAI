@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Annotated, Dict, List, Literal, Optional
 
 from email_validator import EmailNotValidError, validate_email
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 _LOCAL_EMAIL_PATTERN = re.compile(
     r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$"
@@ -63,7 +63,16 @@ class PasswordChangeResponse(BaseModel):
 
 
 class GoogleAuthRequest(BaseModel):
-    credential: str = Field(..., min_length=10)
+    credential: Optional[str] = Field(default=None, min_length=10)
+    id_token: Optional[str] = Field(default=None, min_length=10)
+
+    @model_validator(mode="after")
+    def _normalize_google_credential(self) -> "GoogleAuthRequest":
+        token_value = (self.credential or self.id_token or "").strip()
+        if len(token_value) < 10:
+            raise ValueError("Missing valid Google ID credential or id_token.")
+        self.credential = token_value
+        return self
 
 
 class GradcamMetrics(BaseModel):
@@ -191,6 +200,7 @@ class AdminUserItemResponse(BaseModel):
     email: ValidatedEmail
     role: Literal["doctor", "admin"]
     specialization: str
+    auth_provider: str = "local"
     is_active: bool
     scan_count: int
     created_at: datetime
@@ -204,8 +214,42 @@ class UserStatusToggleResponse(BaseModel):
     message: str
 
 
+class UserRoleUpdateRequest(BaseModel):
+    role: Literal["doctor", "admin"]
+
+
+class UserRoleUpdateResponse(BaseModel):
+    id: str
+    email: ValidatedEmail
+    role: Literal["doctor", "admin"]
+    message: str
+
+
+class AdminScanDeleteResponse(BaseModel):
+    scan_id: str
+    deleted_files: int
+    message: str
+
+
+class ArtifactFileStatus(BaseModel):
+    filename: str
+    exists: bool
+    size_bytes: int
+
+
+class AdminArtifactsStatusResponse(BaseModel):
+    model_loaded: bool
+    selected_features: int
+    total_features: int
+    artifacts_dir: str
+    load_error: Optional[str] = None
+    files: List[ArtifactFileStatus] = Field(default_factory=list)
+
+
 class HealthResponse(BaseModel):
     status: str
+    model_status: str = "pending"
+    database: str = "in_memory"
     database_connected: bool
     db_ping_ms: Optional[float] = None
     storage_mode: str = "in_memory"

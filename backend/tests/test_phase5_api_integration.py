@@ -166,11 +166,32 @@ async def test_full_api_diagnosis_rbac_stress_pdf_and_admin(api_env) -> None:
     client: httpx.AsyncClient = api_env["client"]
     uploads_dir: Path = api_env["uploads_dir"]
 
-    # 1. Health check verifies model_loaded == True and database_connected == True
+    # 1. Health check, root status & Dual-Origin CORS preflight checks
+    root_res = await client.get("/")
+    assert root_res.status_code == 200
+    assert root_res.json()["status"] == "ok"
+
+    for test_origin in (
+        "https://neuro-xai-five.vercel.app",
+        "https://neuro-xai-git-main.vercel.app",
+        "http://localhost:5173",
+    ):
+        preflight = await client.options(
+            "/api/health",
+            headers={
+                "Origin": test_origin,
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers.get("access-control-allow-origin") == test_origin
+
     health_res = await client.get("/api/health")
     assert health_res.status_code == 200
     health = health_res.json()
     assert health["status"] == "ok"
+    assert health["model_status"] == "ready"
+    assert "database" in health
     assert health["database_connected"] is True
     assert health["model_loaded"] is True
     assert health["selected_features"] == 185
@@ -320,6 +341,16 @@ async def test_full_api_diagnosis_rbac_stress_pdf_and_admin(api_env) -> None:
     # Doctor cannot hit admin endpoints
     assert (await client.get("/api/admin/overview", headers=headers_a)).status_code == 403
     assert (await client.get("/api/admin/users", headers=headers_a)).status_code == 403
+    assert (await client.get("/api/admin/artifacts", headers=headers_a)).status_code == 403
+    assert (await client.post("/api/admin/artifacts/reload", headers=headers_a)).status_code == 403
+    assert (
+        await client.patch(
+            f"/api/admin/users/{doc_b_id}/role",
+            headers=headers_a,
+            json={"role": "admin"},
+        )
+    ).status_code == 403
+    assert (await client.delete(f"/api/admin/scans/{scan_id}", headers=headers_a)).status_code == 403
 
     admin_hist = await client.get("/api/history", headers=admin_headers)
     assert admin_hist.status_code == 200
@@ -380,3 +411,46 @@ async def test_full_api_diagnosis_rbac_stress_pdf_and_admin(api_env) -> None:
     assert unflag_res.status_code == 200
     assert unflag_res.json()["peer_review_flagged"] is False
     assert (await client.get("/api/history?flagged_only=true", headers=admin_headers)).json() == []
+
+    # 7. Admin Artifacts Telemetry, Role Promote/Demote, Self-Protection & Scan Deletion (DB + Disk)
+    art_res = await client.get("/api/admin/artifacts", headers=admin_headers)
+    assert art_res.status_code == 200
+    art_data = art_res.json()
+    assert art_data["model_loaded"] is True
+    assert len(art_data["files"]) == 4
+    assert all(f["exists"] for f in art_data["files"])
+
+    reload_res = await client.post("/api/admin/artifacts/reload", headers=admin_headers)
+    assert reload_res.status_code == 200
+    assert reload_res.json()["model_loaded"] is True
+
+    promote_res = await client.patch(
+        f"/api/admin/users/{doc_b_id}/role",
+        headers=admin_headers,
+        json={"role": "admin"},
+    )
+    assert promote_res.status_code == 200
+    assert promote_res.json()["role"] == "admin"
+
+    demote_res = await client.patch(
+        f"/api/admin/users/{doc_b_id}/role",
+        headers=admin_headers,
+        json={"role": "doctor"},
+    )
+    assert demote_res.status_code == 200
+    assert demote_res.json()["role"] == "doctor"
+
+    admin_me_id = admin_login.json()["user"]["id"]
+    self_demote_res = await client.patch(
+        f"/api/admin/users/{admin_me_id}/role",
+        headers=admin_headers,
+        json={"role": "doctor"},
+    )
+    assert self_demote_res.status_code == 400
+
+    del_res = await client.delete(f"/api/admin/scans/{scan_id}", headers=admin_headers)
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted_files"] == 3
+    assert (await client.get(f"/api/scans/{scan_id}", headers=admin_headers)).status_code == 404
+    for bucket in ("raw", "clahe", "gradcam"):
+        assert not (uploads_dir / bucket / f"{scan_id}.png").exists()

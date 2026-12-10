@@ -79,7 +79,8 @@ def create_app() -> FastAPI:
     application.add_middleware(GZipMiddleware, minimum_size=500)
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins_list,
+        allow_origins=settings.cors_origins,
+        allow_origin_regex=r"https://neuro-xai-.*\.vercel\.app",
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -96,6 +97,14 @@ def create_app() -> FastAPI:
     application.include_router(admin_router)
     application.include_router(benchmarks_router)
 
+    @application.get("/", tags=["Health"])
+    async def root_status() -> dict[str, str]:
+        return {
+            "service": settings.APP_NAME,
+            "status": "ok",
+            "health": "/api/health",
+        }
+
     @application.get("/api/health", response_model=HealthResponse, tags=["Health"])
     async def health_check() -> HealthResponse:
         predictor = get_predictor()
@@ -110,6 +119,8 @@ def create_app() -> FastAPI:
 
         return HealthResponse(
             status="ok",
+            model_status="ready" if predictor.is_loaded else "pending",
+            database=storage_mode if db_connected else "offline",
             database_connected=db_connected,
             db_ping_ms=db_ping_ms,
             storage_mode=storage_mode,

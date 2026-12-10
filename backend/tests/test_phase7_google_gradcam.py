@@ -145,11 +145,23 @@ async def test_google_oauth_verification_and_account_linking(google_auth_client)
     )
     assert res_invalid.status_code == 401
 
+    # 2b. Audience mismatch -> 401 with actionable message
+    def _reject_audience(*args, **kwargs):
+        raise ValueError("Token has wrong audience: expected client_id")
+
+    monkeypatch.setattr(auth_routes_mod.id_token, "verify_oauth2_token", _reject_audience)
+    res_aud = await http_client.post(
+        "/api/auth/google",
+        json={"credential": "wrong.aud.google.id.token"},
+    )
+    assert res_aud.status_code == 401
+    assert "audience mismatch" in res_aud.json()["detail"].lower()
+
     # 3. Unverified Google email -> 401
     monkeypatch.setattr(
         auth_routes_mod.id_token,
         "verify_oauth2_token",
-        lambda token, req, aud: {
+        lambda token, req, aud, **kwargs: {
             "sub": "google-sub-000",
             "email": "unverified@hospital.org",
             "email_verified": False,
@@ -162,11 +174,11 @@ async def test_google_oauth_verification_and_account_linking(google_auth_client)
     )
     assert res_unverified.status_code == 401
 
-    # 4. New Google user creates doctor account with auth_provider="google"
+    # 4. New Google user creates doctor account with auth_provider="google" (also testing id_token alias)
     monkeypatch.setattr(
         auth_routes_mod.id_token,
         "verify_oauth2_token",
-        lambda token, req, aud: {
+        lambda token, req, aud, **kwargs: {
             "sub": "google-sub-12345",
             "email": "dr.rohan@neuroclinic.org",
             "email_verified": True,
@@ -175,7 +187,7 @@ async def test_google_oauth_verification_and_account_linking(google_auth_client)
     )
     res_new = await http_client.post(
         "/api/auth/google",
-        json={"credential": "valid.google.id.token.doctor"},
+        json={"id_token": "valid.google.id.token.doctor"},
     )
     assert res_new.status_code == 200
     body_new = res_new.json()
@@ -192,7 +204,7 @@ async def test_google_oauth_verification_and_account_linking(google_auth_client)
     monkeypatch.setattr(
         auth_routes_mod.id_token,
         "verify_oauth2_token",
-        lambda token, req, aud: {
+        lambda token, req, aud, **kwargs: {
             "sub": "google-sub-admin-99",
             "email": DEFAULT_ADMIN_EMAIL,
             "email_verified": True,
@@ -220,7 +232,7 @@ async def test_google_oauth_verification_and_account_linking(google_auth_client)
     monkeypatch.setattr(
         auth_routes_mod.id_token,
         "verify_oauth2_token",
-        lambda token, req, aud: {
+        lambda token, req, aud, **kwargs: {
             "sub": "google-sub-12345",
             "email": "dr.rohan@neuroclinic.org",
             "email_verified": True,

@@ -159,6 +159,7 @@ export interface AdminUserItem {
   email: string;
   role: UserRole;
   specialization: string;
+  auth_provider?: string;
   is_active: boolean;
   scan_count: number;
   created_at: string;
@@ -172,8 +173,38 @@ export interface UserStatusToggleResponse {
   message: string;
 }
 
+export interface UserRoleUpdateResponse {
+  id: string;
+  email: string;
+  role: UserRole;
+  message: string;
+}
+
+export interface AdminScanDeleteResponse {
+  scan_id: string;
+  deleted_files: number;
+  message: string;
+}
+
+export interface ArtifactFileStatus {
+  filename: string;
+  exists: boolean;
+  size_bytes: number;
+}
+
+export interface AdminArtifactsStatusResponse {
+  model_loaded: boolean;
+  selected_features: number;
+  total_features: number;
+  artifacts_dir: string;
+  load_error?: string | null;
+  files: ArtifactFileStatus[];
+}
+
 export interface HealthStatus {
   status: string;
+  model_status?: "ready" | "pending" | string;
+  database?: string;
   database_connected: boolean;
   db_ping_ms?: number | null;
   storage_mode?: "mongodb_atlas" | "local_mongo" | "in_memory" | string;

@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import { Loader2 } from "lucide-react";
 import { AuthPortal } from "./components/AuthPortal";
 import { DiagnosisWorkbench } from "./components/DiagnosisWorkbench";
+import { LandingExperience } from "./components/LandingExperience";
 import { SidebarRail } from "./components/SidebarRail";
 import { TopContextHeader } from "./components/TopContextHeader";
 import { CommandPalette } from "./components/ui/CommandPalette";
@@ -60,6 +61,10 @@ function WorkspaceShell() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [phantomStageSignal, setPhantomStageSignal] = useState(0);
+  const [unauthView, setUnauthView] = useState<"landing" | "auth">(() =>
+    typeof window !== "undefined" && window.location.hash === "#auth" ? "auth" : "landing"
+  );
+  const [initialAuthMode, setInitialAuthMode] = useState<"login" | "register">("login");
 
   // Global Ctrl+K / Cmd+K Clinical Command Palette shortcut
   useEffect(() => {
@@ -101,6 +106,16 @@ function WorkspaceShell() {
     setPhantomStageSignal((n) => n + 1);
   };
 
+  const handleLogout = () => {
+    apiClient.clearCache();
+    setIsPaletteOpen(false);
+    setMobileDrawerOpen(false);
+    setActiveScanId(null);
+    setInitialAuthMode("login");
+    setUnauthView("auth");
+    logout();
+  };
+
   if (isValidatingSession) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-transparent text-slate-700">
@@ -111,7 +126,39 @@ function WorkspaceShell() {
   }
 
   if (!isAuthenticated || !user) {
-    return <AuthPortal />;
+    return (
+      <AnimatePresence mode="wait">
+        {unauthView === "landing" ? (
+          <motion.div
+            key="landing"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+          >
+            <LandingExperience
+              onEnterAuth={(mode = "login") => {
+                setInitialAuthMode(mode);
+                setUnauthView("auth");
+              }}
+            />
+          </motion.div>
+        ) : (
+          <motion.div
+            key="auth"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18 }}
+          >
+            <AuthPortal
+              initialMode={initialAuthMode}
+              onBackToLanding={() => setUnauthView("landing")}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    );
   }
 
   return (
@@ -124,13 +171,7 @@ function WorkspaceShell() {
         onToggleCollapse={handleToggleSidebar}
         onCloseMobile={() => setMobileDrawerOpen(false)}
         onSelectTab={handleSelectTab}
-        onLogout={() => {
-          apiClient.clearCache();
-          setIsPaletteOpen(false);
-          setMobileDrawerOpen(false);
-          setActiveScanId(null);
-          logout();
-        }}
+        onLogout={handleLogout}
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -142,13 +183,7 @@ function WorkspaceShell() {
           onOpenCommandPalette={() => setIsPaletteOpen(true)}
           onLaunchPhantoms={handleLaunchPhantoms}
           onSelectTab={handleSelectTab}
-          onLogout={() => {
-            apiClient.clearCache();
-            setIsPaletteOpen(false);
-            setMobileDrawerOpen(false);
-            setActiveScanId(null);
-            logout();
-          }}
+          onLogout={handleLogout}
         />
 
         <CommandPalette
