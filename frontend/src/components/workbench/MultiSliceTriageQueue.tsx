@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import {
   AlertCircle,
@@ -10,6 +10,7 @@ import {
   MapPin,
   Sparkles,
   UploadCloud,
+  X,
 } from "lucide-react";
 import { ApiError, apiClient, resolveAssetUrl } from "../../lib/api";
 import { getTumorBadgeClass, isTumorDetected, sortScansByUrgency } from "../../lib/clinical";
@@ -23,6 +24,7 @@ import type { ScanRecord } from "../../types/api";
 interface MultiSliceTriageQueueProps {
   activeScanId: string | null;
   triageBatch: ScanRecord[];
+  selectedFeaturesCount?: number;
   onScanAnalyzed: (scan: ScanRecord) => void;
   onSelectTriageScan: (scan: ScanRecord) => void;
 }
@@ -39,14 +41,31 @@ const ACCEPTED_EXT_REGEX = /\.(png|jpe?g|webp|bmp|dcm)$/i;
 const MAX_BATCH_FILES = 10;
 const TESLA_OPTIONS = ["1.0T", "1.5T", "3.0T"] as const;
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function extractFileFormat(filename: string): string {
+  const ext = filename.split(".").pop()?.trim().toUpperCase() ?? "MRI";
+  if (ext === "JPEG") return "JPG";
+  return ext;
+}
+
 export function MultiSliceTriageQueue({
   activeScanId,
   triageBatch,
+  selectedFeaturesCount,
   onScanAnalyzed,
   onSelectTriageScan,
 }: MultiSliceTriageQueueProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
+  const [previewIndex, setPreviewIndex] = useState<number>(0);
+  const [dimensionsByFileKey, setDimensionsByFileKey] = useState<
+    Record<string, { width: number; height: number }>
+  >({});
   const [scanCode, setScanCode] = useState("");
   const [patientLabel, setPatientLabel] = useState("");
   const [teslaStrength, setTeslaStrength] = useState<(typeof TESLA_OPTIONS)[number]>("3.0T");
@@ -55,10 +74,67 @@ export function MultiSliceTriageQueue({
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [progressIndex, setProgressIndex] = useState(0);
   const [progressFilename, setProgressFilename] = useState("");
+  const [activePipelineStage, setActivePipelineStage] = useState(0);
   const [phantomsOpen, setPhantomsOpen] = useState(false);
   const [runningPhantomId, setRunningPhantomId] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [successNotice, setSuccessNotice] = useState<string | null>(null);
+
+  const previewItems = useMemo(
+    () =>
+      selectedFiles.map((file) => {
+        const key = `${file.name}:${file.size}:${file.lastModified}`;
+        const isDicom = /\.dcm$/i.test(file.name) || file.type === "application/dicom";
+        return {
+          key,
+          file,
+          isDicom,
+          format: extractFileFormat(file.name),
+          objectUrl: isDicom ? "" : URL.createObjectURL(file),
+        };
+      }),
+    [selectedFiles]
+  );
+
+  useEffect(() => {
+    return () => {
+      for (const item of previewItems) {
+        if (item.objectUrl) {
+          URL.revokeObjectURL(item.objectUrl);
+        }
+      }
+    };
+  }, [previewItems]);
+
+  useEffect(() => {
+    if (previewIndex >= selectedFiles.length) {
+      setPreviewIndex(Math.max(0, selectedFiles.length - 1));
+    }
+  }, [selectedFiles.length, previewIndex]);
+
+  useEffect(() => {
+    if (!isAnalyzing) {
+      setActivePipelineStage(0);
+      return;
+    }
+    setActivePipelineStage(1);
+    const id = window.setInterval(() => {
+      setActivePipelineStage((prev) => (prev < 4 ? prev + 1 : 4));
+    }, 520);
+    return () => window.clearInterval(id);
+  }, [isAnalyzing, progressIndex]);
+
+  const gwoDimLabel =
+    selectedFeaturesCount && selectedFeaturesCount > 0 ? `${selectedFeaturesCount}-D` : "136-D";
+  const pipelineStages = useMemo(
+    () => [
+      { id: 1, label: "1. CLAHE Normalization" },
+      { id: 2, label: "2. Hybrid EffNet+ViT" },
+      { id: 3, label: `3. BGWO ${gwoDimLabel} Filter` },
+      { id: 4, label: "4. Grad-CAM Map" },
+    ],
+    [gwoDimLabel]
+  );
 
   const handleRunCalibrationPhantom = async (preset: MriPhantomPreset) => {
     if (isAnalyzing || runningPhantomId) return;
@@ -110,6 +186,24 @@ export function MultiSliceTriageQueue({
       );
     }
     setSelectedFiles(valid.slice(0, MAX_BATCH_FILES));
+    setPreviewIndex(0);
+  };
+
+  const handleRemoveSelectedFile = (indexToRemove: number) => {
+    if (isAnalyzing) return;
+    setSelectedFiles((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const handleClearAllSelected = () => {
+    if (isAnalyzing) return;
+    setSelectedFiles([]);
+    setPreviewIndex(0);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
@@ -134,6 +228,7 @@ export function MultiSliceTriageQueue({
 
     for (let idx = 0; idx < selectedFiles.length; idx += 1) {
       const file = selectedFiles[idx];
+      setPreviewIndex(idx);
       setProgressIndex(idx + 1);
       setProgressFilename(file.name);
 
@@ -250,24 +345,180 @@ export function MultiSliceTriageQueue({
             </p>
           </div>
 
-          {selectedFiles.length > 0 && (
-            <div className="max-h-28 space-y-1 overflow-y-auto rounded-xl border border-slate-200 bg-[#F8FAFC] p-2.5">
-              {selectedFiles.map((file, i) => (
-                <div
-                  key={`${file.name}-${i}`}
-                  className="flex items-center justify-between gap-2 text-xs text-slate-700"
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <FileImage className="h-3.5 w-3.5 shrink-0 text-[#0D9488]" aria-hidden="true" />
-                    <span className="truncate font-medium">{file.name}</span>
-                  </span>
-                  <span className="shrink-0 font-mono-telemetry text-[11px] text-slate-500">
-                    {(file.size / 1024).toFixed(0)} KB
-                  </span>
+          {previewItems.length > 0 && (() => {
+            const activeItem = previewItems[previewIndex] ?? previewItems[0];
+            const dims = dimensionsByFileKey[activeItem.key];
+            return (
+              <div
+                aria-label="Dark-Room MRI Intake Preview"
+                className="overflow-hidden rounded-xl border border-slate-800 bg-[#0B1215] text-slate-100 shadow-sm"
+              >
+                {/* Dark-Room Preview Telemetry Header */}
+                <div className="flex items-center justify-between gap-2 border-b border-slate-800/90 bg-[#0F172A]/80 px-3 py-1.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="rounded border border-emerald-500/40 bg-emerald-500/15 px-1.5 py-0.5 font-mono-telemetry text-[10px] font-bold text-emerald-300">
+                      {activeItem.format}
+                    </span>
+                    <span className="rounded border border-rose-500/40 bg-rose-500/15 px-1.5 py-0.5 font-mono-telemetry text-[10px] font-bold text-rose-300">
+                      {teslaStrength}
+                    </span>
+                    {dims && (
+                      <span className="font-mono-telemetry text-[10px] text-slate-300 tabular-nums">
+                        {dims.width}×{dims.height}px
+                      </span>
+                    )}
+                    <span className="font-mono-telemetry text-[10px] text-slate-400 tabular-nums">
+                      {formatFileSize(activeItem.file.size)}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSelectedFile(previewIndex)}
+                    disabled={isAnalyzing}
+                    aria-label={
+                      previewItems.length > 1
+                        ? `Remove slice ${activeItem.file.name}`
+                        : "Clear queued MRI file"
+                    }
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center rounded-lg text-slate-300 transition-colors hover:bg-slate-800 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
                 </div>
-              ))}
-            </div>
-          )}
+
+                {/* High-Contrast #0B1215 MRI Preview Viewport */}
+                <div className="relative flex aspect-[4/3] max-h-[200px] w-full items-center justify-center overflow-hidden bg-[#0B1215] p-2">
+                  {/* Subtle Anatomical Corner Reticle Ticks */}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-2 left-2 h-3 w-3 border-t-2 border-l-2 border-emerald-400/60"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-2 right-2 h-3 w-3 border-t-2 border-r-2 border-emerald-400/60"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute bottom-2 left-2 h-3 w-3 border-b-2 border-l-2 border-rose-400/60"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-2 bottom-2 h-3 w-3 border-r-2 border-b-2 border-rose-400/60"
+                  />
+
+                  {activeItem.isDicom ? (
+                    <div className="flex flex-col items-center justify-center text-center">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-300">
+                        <FileImage className="h-6 w-6" aria-hidden="true" />
+                      </div>
+                      <span className="mt-2 font-mono-telemetry text-xs font-bold text-slate-100">
+                        DICOM (.DCM) SLICE QUEUED
+                      </span>
+                      <span className="mt-0.5 max-w-[210px] truncate font-mono-telemetry text-[11px] text-slate-400">
+                        {activeItem.file.name}
+                      </span>
+                    </div>
+                  ) : (
+                    <img
+                      src={activeItem.objectUrl}
+                      alt={`Queued MRI preview: ${activeItem.file.name}`}
+                      onLoad={(e) => {
+                        const imgEl = e.currentTarget;
+                        if (imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+                          setDimensionsByFileKey((prev) =>
+                            prev[activeItem.key]
+                              ? prev
+                              : {
+                                  ...prev,
+                                  [activeItem.key]: {
+                                    width: imgEl.naturalWidth,
+                                    height: imgEl.naturalHeight,
+                                  },
+                                }
+                          );
+                        }
+                      }}
+                      className="h-full w-full object-contain"
+                    />
+                  )}
+
+                  {/* Active Inference Laser Scan-Line Sweep & Radial Pulse */}
+                  {isAnalyzing && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 overflow-hidden bg-emerald-950/15"
+                    >
+                      <div className="animate-radar-pulse absolute top-1/2 left-1/2 h-28 w-28 -translate-x-1/2 -translate-y-1/2 rounded-full border border-emerald-400/45 bg-emerald-400/10 blur-[1px]" />
+                      <div className="animate-scan-sweep absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-transparent via-emerald-400/35 to-rose-400/35">
+                        <div className="h-[2px] w-full bg-gradient-to-r from-emerald-300 via-teal-200 to-rose-400 shadow-[0_0_12px_rgba(52,211,153,0.9)]" />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Filename Footer + Multi-Slice Thumbnail Filmstrip */}
+                <div className="border-t border-slate-800/90 bg-[#0F172A]/75 px-3 py-2">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="truncate font-mono-telemetry text-slate-200">
+                      {activeItem.file.name}
+                    </span>
+                    {previewItems.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={handleClearAllSelected}
+                        disabled={isAnalyzing}
+                        className="min-h-[44px] shrink-0 cursor-pointer px-2 font-mono-telemetry text-[10px] font-semibold text-rose-300 hover:text-rose-200 disabled:opacity-40"
+                      >
+                        Clear All ({previewItems.length})
+                      </button>
+                    )}
+                  </div>
+
+                  {previewItems.length > 1 && (
+                    <div
+                      role="listbox"
+                      aria-label="Queued MRI Slice Filmstrip"
+                      className="mt-1.5 flex gap-1.5 overflow-x-auto pb-1"
+                    >
+                      {previewItems.map((item, idx) => {
+                        const isSelectedThumb = idx === previewIndex;
+                        return (
+                          <button
+                            key={item.key}
+                            type="button"
+                            role="option"
+                            aria-selected={isSelectedThumb}
+                            onClick={() => setPreviewIndex(idx)}
+                            className={`relative flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg border bg-[#0B1215] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] ${
+                              isSelectedThumb
+                                ? "border-emerald-400 ring-1 ring-emerald-400/70"
+                                : "border-slate-700 opacity-75 hover:opacity-100"
+                            }`}
+                          >
+                            {item.isDicom ? (
+                              <span className="font-mono-telemetry text-[9px] font-bold text-emerald-300">
+                                DCM
+                              </span>
+                            ) : (
+                              <img
+                                src={item.objectUrl}
+                                alt={item.file.name}
+                                className="h-11 w-11 object-cover"
+                              />
+                            )}
+                            <span className="absolute right-0.5 bottom-0.5 rounded bg-slate-950/85 px-1 font-mono-telemetry text-[9px] font-bold text-slate-200">
+                              {idx + 1}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Optional Study Metadata */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -341,28 +592,60 @@ export function MultiSliceTriageQueue({
           {isAnalyzing && (
             <div
               aria-live="polite"
-              className="rounded-xl border border-teal-200 bg-teal-50/60 p-3"
+              className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3"
             >
-              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-teal-950">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
                 <span className="flex items-center gap-1.5 truncate">
                   <Loader2 className="h-3.5 w-3.5 animate-spin text-[#0F766E]" aria-hidden="true" />
                   <span className="truncate">
                     Analyzing {progressIndex}/{selectedFiles.length}: {progressFilename}
                   </span>
                 </span>
-                <span className="font-mono-telemetry">
+                <span className="font-mono-telemetry text-[#0F766E]">
                   {Math.round((progressIndex / Math.max(selectedFiles.length, 1)) * 100)}%
                 </span>
               </div>
-              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-teal-100">
+              <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-emerald-100">
                 <div
                   style={{
                     width: `${Math.round(
                       (progressIndex / Math.max(selectedFiles.length, 1)) * 100
                     )}%`,
                   }}
-                  className="h-full rounded-full bg-[#0F766E] transition-all duration-200"
+                  className="h-full rounded-full bg-gradient-to-r from-[#0F766E] to-[#10B981] transition-all duration-200"
                 />
+              </div>
+
+              {/* Compact 4-Step Live Pipeline Stepper */}
+              <div className="mt-2.5 grid grid-cols-2 gap-1.5">
+                {pipelineStages.map((stage) => {
+                  const isDone = activePipelineStage > stage.id;
+                  const isCurrent = activePipelineStage === stage.id;
+                  return (
+                    <div
+                      key={stage.id}
+                      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono-telemetry text-[10px] font-semibold transition-colors ${
+                        isCurrent
+                          ? "border-emerald-400 bg-white text-emerald-950 shadow-2xs"
+                          : isDone
+                            ? "border-emerald-200 bg-emerald-100/70 text-emerald-900"
+                            : "border-slate-200 bg-white/80 text-slate-600"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          isCurrent
+                            ? "animate-pulse bg-rose-600"
+                            : isDone
+                              ? "bg-emerald-600"
+                              : "bg-slate-300"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{stage.label}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

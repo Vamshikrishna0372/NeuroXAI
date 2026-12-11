@@ -374,6 +374,7 @@ export function DiagnosisWorkbench({
           <MultiSliceTriageQueue
             activeScanId={activeScan?.scan_id ?? null}
             triageBatch={triageBatch}
+            selectedFeaturesCount={gwoDims.selected}
             onScanAnalyzed={handleScanAnalyzed}
             onSelectTriageScan={handleSelectTriageScan}
           />
@@ -407,14 +408,16 @@ export function DiagnosisWorkbench({
                   <h1 className="font-mono-telemetry text-base font-bold text-slate-900">
                     {activeScan.scan_id}
                   </h1>
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono-telemetry text-xs font-semibold text-slate-700">
-                    {activeScan.scan_code}
-                  </span>
                   <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono-telemetry text-xs font-semibold text-sky-900">
                     {activeScan.tesla_strength}
                   </span>
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+                  {activeScan.scan_code && activeScan.scan_code !== activeScan.scan_id && (
+                    <span className="font-mono-telemetry font-semibold text-slate-800">
+                      {activeScan.scan_code}
+                    </span>
+                  )}
                   <span className="font-semibold text-slate-800">
                     Patient: {activeScan.patient_label}
                   </span>

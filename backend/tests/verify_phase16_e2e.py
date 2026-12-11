@@ -363,6 +363,8 @@ def main() -> int:
         uploads_dir.mkdir(parents=True, exist_ok=True)
         dcm_path = tmp_path / "e2e_axial_15t.dcm"
         _make_16bit_dicom_file(dcm_path, field_strength=1.5)
+        sample_png_path = tmp_path / "e2e_preview_160.png"
+        cv2.imwrite(str(sample_png_path), np.full((160, 160), 140, dtype=np.uint8))
 
         runner_script = tmp_path / "run_uvicorn_phase16.py"
         runner_script.write_text(
@@ -607,12 +609,30 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 page.get_by_text("PHM-GLI-01", exact=True).wait_for(timeout=25000)
                 page.get_by_text("3D GRAD-CAM BEACON").wait_for(timeout=10000)
 
-                # Upload 16-bit .dcm DICOM slice -> verify auto-extracted 1.5T Tesla badge
+                # Verify Rich Dark-Room MRI Intake Preview + Multi-Slice Thumbnail Filmstrip + Clear
+                page.locator('input[type="file"]').set_input_files([str(sample_png_path), str(dcm_path)])
+                preview_card = page.locator("div[aria-label='Dark-Room MRI Intake Preview']")
+                preview_card.wait_for(timeout=5000)
+                preview_card.get_by_text("PNG", exact=True).wait_for(timeout=5000)
+                preview_card.get_by_text("160×160px", exact=True).wait_for(timeout=5000)
+                filmstrip = preview_card.get_by_role("listbox", name="Queued MRI Slice Filmstrip")
+                filmstrip.wait_for(timeout=5000)
+                filmstrip.get_by_role("option").nth(1).click()
+                preview_card.get_by_text("DICOM (.DCM) SLICE QUEUED").wait_for(timeout=5000)
+                preview_card.get_by_role("button", name="Clear All (2)").click()
+                preview_card.wait_for(state="hidden", timeout=5000)
+
+                # Upload 16-bit .dcm DICOM slice -> verify Dark-Room DCM preview + auto-extracted 1.5T badge
                 page.fill("#intake-patient-label", "PT-DICOM-E2E")
                 page.fill("#intake-scan-code", "DCM-AX-15T")
                 page.locator('input[type="file"]').set_input_files(str(dcm_path))
+                preview_card.wait_for(timeout=5000)
+                preview_card.get_by_text("DCM", exact=True).wait_for(timeout=5000)
                 page.get_by_role("button", name="Run MRI Diagnosis").click()
                 page.get_by_text("DCM-AX-15T", exact=True).wait_for(timeout=25000)
+                assert page.get_by_text("DCM-AX-15T", exact=True).count() == 1, (
+                    "Duplicate scan_code badge found in active scan header"
+                )
                 page.get_by_text("1.5T", exact=True).first.wait_for(timeout=8000)
                 page.get_by_text("URGENCY RANKED (2)").wait_for(timeout=10000)
                 _assert_no_horizontal_overflow(page, "Workbench Active DICOM Desktop")

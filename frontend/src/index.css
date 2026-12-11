@@ -111,22 +111,56 @@
 }
 
 @keyframes nx-float-slow {
-  0%, 100% {
+
+  0%,
+  100% {
     transform: translate3d(0, 0px, 0);
   }
+
   50% {
     transform: translate3d(0, -8px, 0);
   }
 }
 
 @keyframes nx-pulse-glow {
-  0%, 100% {
+
+  0%,
+  100% {
     opacity: 0.72;
     transform: scale(1);
   }
+
   50% {
     opacity: 1;
     transform: scale(1.06);
+  }
+}
+
+@keyframes nx-scan-sweep {
+  0% {
+    transform: translateY(-10%);
+    opacity: 0.25;
+  }
+  15% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translateY(105%);
+    opacity: 0.25;
+  }
+}
+
+@keyframes nx-radar-pulse {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.78;
   }
 }
 
@@ -140,7 +174,18 @@
   will-change: transform, opacity;
 }
 
+.animate-scan-sweep {
+  animation: nx-scan-sweep 1.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.animate-radar-pulse {
+  animation: nx-radar-pulse 1.9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
+
   .glass-card-hover,
   .glass-card-hover:hover {
     transform: none;
@@ -148,7 +193,9 @@
   }
 
   .animate-float-slow,
-  .animate-pulse-glow {
+  .animate-pulse-glow,
+  .animate-scan-sweep,
+  .animate-radar-pulse {
     animation: none;
   }
 }
