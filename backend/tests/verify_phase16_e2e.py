@@ -341,11 +341,26 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="neuroxai_phase16_e2e_") as tmp:
         tmp_path = Path(tmp)
-        art_dir = tmp_path / "artifacts"
+        prod_art_dir = BACKEND_ROOT / "artifacts"
+        required_art_files = (
+            "brain_hybrid_model.keras",
+            "gwo_mask.npy",
+            "gwo_classifier.pkl",
+            "benchmarks.json",
+        )
+        if all((prod_art_dir / f).is_file() for f in required_art_files):
+            art_dir = prod_art_dir
+        else:
+            art_dir = tmp_path / "artifacts"
+            art_dir.mkdir(parents=True, exist_ok=True)
+            _build_temp_artifacts(art_dir)
+
+        bench_payload = json.loads((art_dir / "benchmarks.json").read_text(encoding="utf-8"))
+        expected_selected = int(bench_payload["gwo_optimization"]["selected_features"])
+        expected_gwo_acc_pct = f"{float(bench_payload['hybrid_gwo']['test_accuracy']) * 100.0:.2f}%"
+
         uploads_dir = tmp_path / "uploads"
-        art_dir.mkdir(parents=True, exist_ok=True)
         uploads_dir.mkdir(parents=True, exist_ok=True)
-        _build_temp_artifacts(art_dir)
         dcm_path = tmp_path / "e2e_axial_15t.dcm"
         _make_16bit_dicom_file(dcm_path, field_strength=1.5)
 
@@ -536,7 +551,7 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 page.fill("#auth-password", "Admin@NeuroXAI2026")
                 page.get_by_role("button", name="Sign In to NeuroXAI").click()
                 page.get_by_text("3D Pre-Scan Command Stage").wait_for(timeout=15000)
-                page.get_by_text("GWO 512→197", exact=True).wait_for(timeout=8000)
+                page.get_by_text(f"GWO 512→{expected_selected}", exact=True).wait_for(timeout=8000)
                 if configured_mongo_url and ".mongodb.net" in configured_mongo_url:
                     page.get_by_text("(Atlas)").wait_for(timeout=10000)
                 _assert_no_horizontal_overflow(page, "Workbench Pre-Scan Stage Desktop")
@@ -742,7 +757,8 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 page.get_by_role("button", name="Model Benchmarks").click()
                 page.get_by_text("4×4 Test Split Confusion Matrix").wait_for(timeout=15000)
                 page.get_by_text("Architecture Ablation & GWO Comparison").wait_for(timeout=8000)
-                page.get_by_text("GWO (512 → 197)", exact=True).wait_for(timeout=8000)
+                page.get_by_text(f"GWO (512 → {expected_selected})", exact=True).wait_for(timeout=8000)
+                page.get_by_text(expected_gwo_acc_pct, exact=False).first.wait_for(timeout=8000)
                 page.get_by_text("Per-Class Diagnostic Sensitivity, Specificity & ROC-AUC").wait_for(timeout=8000)
                 page.get_by_text("Rel Drop:", exact=False).first.wait_for(timeout=8000)
                 assert "GWO (512 → 182)" not in page.content(), "Hardcoded 182 leaked into Benchmarks"

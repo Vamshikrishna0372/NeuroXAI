@@ -42,8 +42,8 @@ VITE_API_BASE_URL=http://localhost:8000
 VITE_GOOGLE_CLIENT_ID=
 ```
 
-### 2. Offline Model Training & Artifact Export
-Currently the live server shows **`Model Pending`** until trained weights are exported. When your Kaggle Brain MRI dataset is ready, run this single training command to populate `backend/artifacts/` (`brain_hybrid_model.keras`, `gwo_mask.npy`, `gwo_classifier.pkl`, `benchmarks.json`) and switch the live backend to **`Model Ready`**:
+### 2. Offline Model Training & Exported Production Artifacts
+`backend/artifacts/` ships with the trained production artifacts (`brain_hybrid_model.keras`, `gwo_mask.npy`, `gwo_classifier.pkl`, `benchmarks.json`) trained on the balanced 5,200-image training split (`1,300/class`, EarlyStopping converged at **Epoch 20** with `Baseline Hybrid Test Acc = 94.88%`, **`Hybrid + GWO Test Acc = 95.19%`**, **`Macro ROC-AUC = 99.18%`**, and **`136 / 512` GWO features**). To re-train from scratch:
 
 ```powershell
 pip install -r training/requirements.txt

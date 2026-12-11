@@ -7,7 +7,7 @@ flowchart LR
     subgraph Offline["Offline Training Pipeline (training/)"]
         DS["Brain MRI Dataset (1300/Class = 5200 Train)"] --> PREP_TR["4-Stage OpenCV Preprocessing + .npy Cache"]
         PREP_TR --> HYBRID_TR["EfficientNet-B0 + ViT + SE Fusion"]
-        HYBRID_TR --> GWO["Binary Grey Wolf Optimizer (512 -> Selected Mask)"]
+        HYBRID_TR --> GWO["Binary Grey Wolf Optimizer (512 -> 136)"]
         GWO --> EXPORT["Export Artifacts (backend/artifacts/)"]
     end
 
