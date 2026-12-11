@@ -10,6 +10,7 @@ import {
   Loader2,
   Search,
   Stethoscope,
+  Trash2,
 } from "lucide-react";
 import { ApiError, apiClient, resolveAssetUrl } from "../lib/api";
 import { formatClinicalTimestamp, getTumorBadgeClass } from "../lib/clinical";
@@ -19,6 +20,7 @@ import { TiltCard } from "./ui/TiltCard";
 interface ScanHistoryBrowserProps {
   user: UserResponse;
   onOpenInWorkbench: (scanId: string) => void;
+  onScanDeleted?: (scanId: string) => void;
 }
 
 const CLASS_FILTERS = ["All", "Glioma", "Meningioma", "Pituitary", "No-Tumor"] as const;
@@ -26,6 +28,7 @@ const CLASS_FILTERS = ["All", "Glioma", "Meningioma", "Pituitary", "No-Tumor"] a
 export function ScanHistoryBrowser({
   user,
   onOpenInWorkbench,
+  onScanDeleted,
 }: ScanHistoryBrowserProps) {
   const [scans, setScans] = useState<ScanRecord[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -36,6 +39,8 @@ export function ScanHistoryBrowser({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingFlagId, setPendingFlagId] = useState<string | null>(null);
   const [pendingPdfId, setPendingPdfId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingScanId, setDeletingScanId] = useState<string | null>(null);
 
   const loadHistory = useCallback(async () => {
     setIsLoading(true);
@@ -132,6 +137,23 @@ export function ScanHistoryBrowser({
     }
   };
 
+  const handleDeleteScan = async (scanId: string) => {
+    setDeletingScanId(scanId);
+    setErrorMessage(null);
+    try {
+      await apiClient.deleteScan(scanId);
+      setScans((prev) => prev.filter((item) => item.scan_id !== scanId));
+      setConfirmDeleteId(null);
+      onScanDeleted?.(scanId);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiError ? err.detail : "Unable to delete scan from MongoDB."
+      );
+    } finally {
+      setDeletingScanId(null);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Search & Filter Control Header */}
@@ -154,9 +176,13 @@ export function ScanHistoryBrowser({
             </div>
           </div>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50/90 px-3 py-1 font-mono-telemetry text-xs font-semibold text-[#0F766E]">
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#0D9488]" aria-hidden="true" />
-            {scans.length} RECORD{scans.length === 1 ? "" : "S"} • LIVE SYNC
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-teal-200 bg-teal-50/90 px-2.5 py-1 font-mono-telemetry text-[11px] font-semibold text-[#0F766E]">
+            {isLoading ? (
+              <Loader2 className="h-3 w-3 animate-spin text-[#0D9488]" aria-hidden="true" />
+            ) : (
+              <span className="h-1.5 w-1.5 rounded-full bg-[#0D9488]" aria-hidden="true" />
+            )}
+            {scans.length} RECORD{scans.length === 1 ? "" : "S"} • {isLoading ? "SYNCING" : "LIVE SYNC"}
           </span>
         </div>
 
@@ -237,7 +263,7 @@ export function ScanHistoryBrowser({
       )}
 
       {/* Results List */}
-      {isLoading ? (
+      {isLoading && scans.length === 0 ? (
         <div className="glass-panel flex min-h-[260px] flex-col items-center justify-center rounded-2xl p-8 text-slate-600">
           <Loader2 className="h-6 w-6 animate-spin text-[#0D9488]" aria-hidden="true" />
           <p className="mt-2.5 text-sm font-medium">Loading persisted scan history...</p>
@@ -389,6 +415,27 @@ export function ScanHistoryBrowser({
                               <Download className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
                               <span>{pendingPdfId === scan.scan_id ? "..." : "PDF"}</span>
                             </button>
+                            {confirmDeleteId === scan.scan_id ? (
+                              <button
+                                type="button"
+                                disabled={deletingScanId === scan.scan_id}
+                                onClick={() => void handleDeleteScan(scan.scan_id)}
+                                aria-label={`Confirm delete scan ${scan.scan_id}`}
+                                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white transition-colors hover:bg-rose-700 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>{deletingScanId === scan.scan_id ? "..." : "Confirm"}</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(scan.scan_id)}
+                                aria-label={`Delete scan ${scan.scan_id}`}
+                                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -490,6 +537,27 @@ export function ScanHistoryBrowser({
                       <Download className="h-3.5 w-3.5 text-[#0D9488]" aria-hidden="true" />
                       <span>PDF</span>
                     </button>
+                    {confirmDeleteId === scan.scan_id ? (
+                      <button
+                        type="button"
+                        disabled={deletingScanId === scan.scan_id}
+                        onClick={() => void handleDeleteScan(scan.scan_id)}
+                        aria-label={`Confirm delete scan ${scan.scan_id}`}
+                        className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{deletingScanId === scan.scan_id ? "..." : "Confirm"}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(scan.scan_id)}
+                        aria-label={`Delete scan ${scan.scan_id}`}
+                        className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                   </article>
                 </TiltCard>

@@ -157,6 +157,18 @@ async def test_google_oauth_verification_and_account_linking(google_auth_client)
     assert res_aud.status_code == 401
     assert "audience mismatch" in res_aud.json()["detail"].lower()
 
+    # 2c. Expired token -> 401 with safe reason code expired_token
+    def _reject_expired(*args, **kwargs):
+        raise ValueError("Token expired, 1700000000 < 1700000900")
+
+    monkeypatch.setattr(auth_routes_mod.id_token, "verify_oauth2_token", _reject_expired)
+    res_exp = await http_client.post(
+        "/api/auth/google",
+        json={"credential": "expired.google.id.token"},
+    )
+    assert res_exp.status_code == 401
+    assert "expired_token" in res_exp.json()["detail"].lower()
+
     # 3. Unverified Google email -> 401
     monkeypatch.setattr(
         auth_routes_mod.id_token,
@@ -244,3 +256,62 @@ async def test_google_oauth_verification_and_account_linking(google_auth_client)
         json={"credential": "valid.google.id.token.doctor"},
     )
     assert res_disabled.status_code == 403
+
+    # 7. Mobile OAuth2 redirect flow via access_token (valid + audience mismatch rejection)
+    class _FakeResp:
+        def __init__(self, status_code: int, payload: dict[str, Any]) -> None:
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self) -> dict[str, Any]:
+            return self._payload
+
+    def _mock_get_valid(url: str, **kwargs: Any) -> _FakeResp:
+        if "tokeninfo" in url:
+            return _FakeResp(
+                200,
+                {
+                    "aud": "test-google-client-id.apps.googleusercontent.com",
+                    "email": "dr.mobile@neuroclinic.org",
+                    "email_verified": "true",
+                    "sub": "google-sub-mobile-77",
+                },
+            )
+        return _FakeResp(
+            200,
+            {
+                "sub": "google-sub-mobile-77",
+                "email": "dr.mobile@neuroclinic.org",
+                "email_verified": True,
+                "name": "Dr. Mobile Clinician",
+            },
+        )
+
+    monkeypatch.setattr(auth_routes_mod.requests, "get", _mock_get_valid)
+    res_access_ok = await http_client.post(
+        "/api/auth/google",
+        json={"access_token": "ya29.valid.mobile.oauth.access.token"},
+    )
+    assert res_access_ok.status_code == 200
+    body_mobile = res_access_ok.json()
+    assert body_mobile["user"]["email"] == "dr.mobile@neuroclinic.org"
+    assert body_mobile["user"]["auth_provider"] == "google"
+    assert body_mobile["user"]["role"] == "doctor"
+
+    def _mock_get_bad_aud(url: str, **kwargs: Any) -> _FakeResp:
+        return _FakeResp(
+            200,
+            {
+                "aud": "wrong-client-id.apps.googleusercontent.com",
+                "email": "dr.mobile@neuroclinic.org",
+                "email_verified": "true",
+            },
+        )
+
+    monkeypatch.setattr(auth_routes_mod.requests, "get", _mock_get_bad_aud)
+    res_access_bad_aud = await http_client.post(
+        "/api/auth/google",
+        json={"access_token": "ya29.wrong.aud.access.token"},
+    )
+    assert res_access_bad_aud.status_code == 401
+    assert "audience mismatch" in res_access_bad_aud.json()["detail"].lower()

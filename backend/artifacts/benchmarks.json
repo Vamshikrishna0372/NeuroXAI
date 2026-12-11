@@ -1,0 +1,276 @@
+{
+  "model_name": "NeuroXAI Hybrid EfficientNet-B0 + ViT + Attention Fusion + GWO",
+  "created_at": "2026-12-11T08:48:29.092871+00:00",
+  "seed": 42,
+  "class_names": [
+    "glioma",
+    "meningioma",
+    "notumor",
+    "pituitary"
+  ],
+  "dataset_splits": {
+    "train": {
+      "total": 400,
+      "per_class": {
+        "glioma": 100,
+        "meningioma": 100,
+        "notumor": 100,
+        "pituitary": 100
+      },
+      "samples_per_class_target": 100
+    },
+    "val": {
+      "total": 5200,
+      "per_class": {
+        "glioma": 1300,
+        "meningioma": 1300,
+        "notumor": 1300,
+        "pituitary": 1300
+      }
+    },
+    "test": {
+      "total": 1600,
+      "per_class": {
+        "glioma": 400,
+        "meningioma": 400,
+        "notumor": 400,
+        "pituitary": 400
+      }
+    }
+  },
+  "training_history": {
+    "epochs": [
+      1,
+      2
+    ],
+    "train_accuracy": [
+      0.5875,
+      0.8
+    ],
+    "val_accuracy": [
+      0.566731,
+      0.721731
+    ],
+    "train_loss": [
+      1.01036,
+      0.531561
+    ],
+    "val_loss": [
+      1.139687,
+      0.901946
+    ]
+  },
+  "gwo_optimization": {
+    "n_wolves": 6,
+    "max_iter": 4,
+    "total_features": 512,
+    "selected_features": 203,
+    "reduction_percent": 60.35,
+    "best_fitness": 0.174142,
+    "val_accuracy": 0.845192,
+    "convergence_history": [
+      {
+        "iteration": 1,
+        "best_fitness": 0.174142,
+        "val_accuracy": 0.845192,
+        "selected_features": 203,
+        "a": 2.0
+      },
+      {
+        "iteration": 2,
+        "best_fitness": 0.174142,
+        "val_accuracy": 0.845192,
+        "selected_features": 203,
+        "a": 1.5
+      },
+      {
+        "iteration": 3,
+        "best_fitness": 0.174142,
+        "val_accuracy": 0.845192,
+        "selected_features": 203,
+        "a": 1.0
+      },
+      {
+        "iteration": 4,
+        "best_fitness": 0.174142,
+        "val_accuracy": 0.845192,
+        "selected_features": 203,
+        "a": 0.5
+      }
+    ]
+  },
+  "baseline_hybrid": {
+    "test_accuracy": 0.6775,
+    "macro_precision": 0.732995,
+    "macro_recall": 0.6775,
+    "macro_f1": 0.65,
+    "macro_roc_auc": 0.910686,
+    "roc_auc_computed": true,
+    "per_class": {
+      "glioma": {
+        "precision": 0.992188,
+        "recall": 0.3175,
+        "f1_score": 0.481061,
+        "support": 400
+      },
+      "meningioma": {
+        "precision": 0.576503,
+        "recall": 0.5275,
+        "f1_score": 0.550914,
+        "support": 400
+      },
+      "notumor": {
+        "precision": 0.628981,
+        "recall": 0.9875,
+        "f1_score": 0.768482,
+        "support": 400
+      },
+      "pituitary": {
+        "precision": 0.73431,
+        "recall": 0.8775,
+        "f1_score": 0.799544,
+        "support": 400
+      }
+    },
+    "confusion_matrix": [
+      [
+        127,
+        117,
+        103,
+        53
+      ],
+      [
+        1,
+        211,
+        115,
+        73
+      ],
+      [
+        0,
+        4,
+        395,
+        1
+      ],
+      [
+        0,
+        34,
+        15,
+        351
+      ]
+    ]
+  },
+  "hybrid_gwo": {
+    "test_accuracy": 0.80875,
+    "macro_precision": 0.805503,
+    "macro_recall": 0.80875,
+    "macro_f1": 0.804138,
+    "macro_roc_auc": 0.941808,
+    "roc_auc_computed": true,
+    "per_class": {
+      "glioma": {
+        "precision": 0.808955,
+        "recall": 0.6775,
+        "f1_score": 0.737415,
+        "support": 400
+      },
+      "meningioma": {
+        "precision": 0.726542,
+        "recall": 0.6775,
+        "f1_score": 0.701164,
+        "support": 400
+      },
+      "notumor": {
+        "precision": 0.866516,
+        "recall": 0.9575,
+        "f1_score": 0.909739,
+        "support": 400
+      },
+      "pituitary": {
+        "precision": 0.82,
+        "recall": 0.9225,
+        "f1_score": 0.868235,
+        "support": 400
+      }
+    },
+    "confusion_matrix": [
+      [
+        271,
+        75,
+        32,
+        22
+      ],
+      [
+        49,
+        271,
+        25,
+        55
+      ],
+      [
+        9,
+        4,
+        383,
+        4
+      ],
+      [
+        6,
+        23,
+        2,
+        369
+      ]
+    ]
+  },
+  "model_comparison": [
+    {
+      "model": "Baseline Hybrid (512-D)",
+      "feature_dim": 512,
+      "test_accuracy": 0.6775,
+      "macro_f1": 0.65,
+      "macro_roc_auc": 0.910686
+    },
+    {
+      "model": "Hybrid + GWO (203-D)",
+      "feature_dim": 203,
+      "test_accuracy": 0.80875,
+      "macro_f1": 0.804138,
+      "macro_roc_auc": 0.941808
+    }
+  ],
+  "artifact_robustness": [
+    {
+      "key": "clean",
+      "condition": "Clean MRI",
+      "noise_level": 0.0,
+      "blur_level": 0.0,
+      "motion_level": 0.0,
+      "baseline_accuracy": 0.6775,
+      "gwo_accuracy": 0.80875
+    },
+    {
+      "key": "gaussian_noise",
+      "condition": "Gaussian Noise (0.35)",
+      "noise_level": 0.35,
+      "blur_level": 0.0,
+      "motion_level": 0.0,
+      "baseline_accuracy": 0.4025,
+      "gwo_accuracy": 0.53125
+    },
+    {
+      "key": "scanner_blur",
+      "condition": "Scanner Blur (0.45)",
+      "noise_level": 0.0,
+      "blur_level": 0.45,
+      "motion_level": 0.0,
+      "baseline_accuracy": 0.43625,
+      "gwo_accuracy": 0.549375
+    },
+    {
+      "key": "motion_blur",
+      "condition": "Motion Blur (0.50)",
+      "noise_level": 0.0,
+      "blur_level": 0.0,
+      "motion_level": 0.5,
+      "baseline_accuracy": 0.37375,
+      "gwo_accuracy": 0.524375
+    }
+  ]
+}

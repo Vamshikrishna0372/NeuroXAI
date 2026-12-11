@@ -281,6 +281,16 @@ export const apiClient = {
     });
   },
 
+  warmupServer(): void {
+    if (typeof window === "undefined") return;
+    const isLocal =
+      window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+    if (isLocal && !API_BASE_URL) {
+      return;
+    }
+    void fetch(buildApiUrl("/api/health"), { method: "GET" }).catch(() => {});
+  },
+
   login(payload: UserLoginPayload): Promise<TokenResponse> {
     return requestJson<TokenResponse>("/api/auth/login", {
       method: "POST",
@@ -299,10 +309,13 @@ export const apiClient = {
     });
   },
 
-  loginWithGoogle(credential: string): Promise<TokenResponse> {
+  loginWithGoogle(
+    payload: string | { credential?: string; access_token?: string }
+  ): Promise<TokenResponse> {
+    const body = typeof payload === "string" ? { credential: payload } : payload;
     return requestJson<TokenResponse>("/api/auth/google", {
       method: "POST",
-      body: JSON.stringify({ credential }),
+      body: JSON.stringify(body),
       skipAuth: true,
       skipUnauthorizedCallback: true,
     });
@@ -423,6 +436,19 @@ export const apiClient = {
     );
     invalidateCacheByPrefix("GET:/api/history");
     invalidateCacheByPrefix("GET:/api/scans/");
+    return res;
+  },
+
+  async deleteScan(scanId: string): Promise<AdminScanDeleteResponse> {
+    const res = await requestJson<AdminScanDeleteResponse>(
+      `/api/scans/${encodeURIComponent(scanId)}`,
+      {
+        method: "DELETE",
+      }
+    );
+    invalidateCacheByPrefix("GET:/api/history");
+    invalidateCacheByPrefix("GET:/api/scans/");
+    invalidateCacheByPrefix("GET:/api/admin/");
     return res;
   },
 

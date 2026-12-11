@@ -14,14 +14,14 @@ import {
   Stethoscope,
   UploadCloud,
 } from "lucide-react";
-import { ApiError, apiClient } from "../lib/api";
+import { ApiError, apiClient, resolveAssetUrl } from "../lib/api";
 import { formatClinicalTimestamp } from "../lib/clinical";
 import {
   MRI_CALIBRATION_PHANTOMS,
   type MriPhantomPreset,
   generateMriPhantomFile,
 } from "../lib/mriPhantoms";
-import { sessionStorageSync } from "../lib/storage";
+import { type ActiveScanCacheSnapshot, sessionStorageSync } from "../lib/storage";
 import type { ScanRecord } from "../types/api";
 import { Brain3DLocalizationStage } from "./ui/Brain3DLocalizationStage";
 import { SpatialTiltStage } from "./ui/SpatialTiltStage";
@@ -68,32 +68,71 @@ const PREVIEW_QUADRANTS = [
   },
 ] as const;
 
-const PIPELINE_STEPS = [
-  {
-    step: "01",
-    title: "OpenCV 4-Stage CLAHE",
-    detail: "224×224 resize, 5×5 Gaussian, CLAHE clip=2.0",
-    icon: Layers,
-  },
-  {
-    step: "02",
-    title: "EfficientNet-B0 + ViT",
-    detail: "Local CNN (256-D) + Global Patch Attention (256-D)",
-    icon: Cpu,
-  },
-  {
-    step: "03",
-    title: "GWO 512→182",
-    detail: "Binary Grey Wolf swarm compaction & SE gating",
-    icon: Sparkles,
-  },
-  {
-    step: "04",
-    title: "Grad-CAM & PDF",
-    detail: "Anatomical quadrant telemetry & ReportLab export",
-    icon: FlaskConical,
-  },
-] as const;
+function buildPipelineSteps(selectedFeatures?: number, totalFeatures?: number) {
+  const total = totalFeatures && totalFeatures > 0 ? totalFeatures : 512;
+  const gwoTitle =
+    selectedFeatures && selectedFeatures > 0
+      ? `GWO ${total}→${selectedFeatures}`
+      : "GWO Swarm Mask";
+  return [
+    {
+      step: "01",
+      title: "OpenCV 4-Stage CLAHE",
+      detail: "224×224 resize, 5×5 Gaussian, CLAHE clip=2.0",
+      icon: Layers,
+    },
+    {
+      step: "02",
+      title: "EfficientNet-B0 + ViT",
+      detail: "Local CNN (256-D) + Global Patch Attention (256-D)",
+      icon: Cpu,
+    },
+    {
+      step: "03",
+      title: gwoTitle,
+      detail: "Binary Grey Wolf swarm compaction & SE gating",
+      icon: Sparkles,
+    },
+    {
+      step: "04",
+      title: "Grad-CAM & PDF",
+      detail: "Anatomical quadrant telemetry & ReportLab export",
+      icon: FlaskConical,
+    },
+  ] as const;
+}
+
+function buildOptimisticScanFromCache(snap: ActiveScanCacheSnapshot): ScanRecord {
+  const thumbFallback = snap.thumbnail_data_url
+    ? {
+        original: snap.thumbnail_data_url,
+        gradcam: snap.thumbnail_data_url,
+      }
+    : undefined;
+  return {
+    id: snap.scan_id,
+    scan_id: snap.scan_id,
+    scan_code: snap.scan_code,
+    user_id: "",
+    doctor_name: snap.doctor_name,
+    doctor_email: "",
+    patient_label: snap.patient_label,
+    tesla_strength: snap.tesla_strength,
+    original_filename: snap.filename,
+    predicted_class: snap.predicted_class,
+    confidence: snap.confidence,
+    probabilities: snap.probabilities,
+    selected_features: snap.selected_features,
+    total_features: snap.total_features,
+    inference_time_ms: snap.inference_time_ms,
+    raw_image_url: snap.image_url,
+    clahe_image_url: snap.clahe_url,
+    gradcam_image_url: snap.gradcam_url,
+    stages_data_urls: thumbFallback,
+    clinical_notes: "",
+    created_at: snap.created_at,
+  };
+}
 
 export function DiagnosisWorkbench({
   activeScanId,
@@ -101,15 +140,47 @@ export function DiagnosisWorkbench({
   onActiveScanChange,
   onCompareLongitudinal,
 }: DiagnosisWorkbenchProps) {
-  const [activeScan, setActiveScan] = useState<ScanRecord | null>(null);
+  const [activeScan, setActiveScan] = useState<ScanRecord | null>(() => {
+    const cached = sessionStorageSync.getActiveScanCache();
+    if (cached && (!activeScanId || cached.scan_id === activeScanId)) {
+      return buildOptimisticScanFromCache(cached);
+    }
+    return null;
+  });
   const [triageBatch, setTriageBatch] = useState<ScanRecord[]>([]);
   const [selectedStage, setSelectedStage] = useState<FilmstripStageKey>("gradcam");
-  const [isHydrating, setIsHydrating] = useState<boolean>(true);
+  const [isHydrating, setIsHydrating] = useState<boolean>(() => {
+    const cached = sessionStorageSync.getActiveScanCache();
+    return !(cached && (!activeScanId || cached.scan_id === activeScanId));
+  });
   const [hydrateError, setHydrateError] = useState<string | null>(null);
   const [previewIdx, setPreviewIdx] = useState<number>(0);
   const [runningStagePhantomId, setRunningStagePhantomId] = useState<string | null>(null);
   const [phantomError, setPhantomError] = useState<string | null>(null);
   const [dockExportingPdf, setDockExportingPdf] = useState(false);
+  const [gwoDims, setGwoDims] = useState<{ selected: number; total: number }>({
+    selected: 0,
+    total: 512,
+  });
+
+  useEffect(() => {
+    let active = true;
+    apiClient
+      .getHealth()
+      .then((res) => {
+        if (!active) return;
+        setGwoDims({
+          selected: res.selected_features || 0,
+          total: res.total_features || 512,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const pipelineSteps = buildPipelineSteps(gwoDims.selected, gwoDims.total);
 
   useEffect(() => {
     if (phantomStageSignal > 0) {
@@ -123,12 +194,18 @@ export function DiagnosisWorkbench({
     let mounted = true;
 
     const hydrate = async () => {
-      if (activeScan && activeScan.scan_id === activeScanId) {
+      if (
+        activeScan &&
+        activeScan.scan_id === activeScanId &&
+        activeScan.stages_data_urls?.clahe
+      ) {
         setIsHydrating(false);
         return;
       }
 
-      setIsHydrating(true);
+      if (!activeScan) {
+        setIsHydrating(true);
+      }
       setHydrateError(null);
 
       try {
@@ -137,11 +214,16 @@ export function DiagnosisWorkbench({
             const restored = await apiClient.getScanDetail(activeScanId);
             if (!mounted) return;
             setActiveScan(restored);
+            void sessionStorageSync.cacheScanSnapshot(
+              restored,
+              resolveAssetUrl(restored.gradcam_image_url || restored.raw_image_url)
+            );
             setIsHydrating(false);
             return;
           } catch (err) {
             if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
               sessionStorageSync.setActiveScanId(null);
+              sessionStorageSync.setActiveScanCache(null);
               onActiveScanChange(null);
             } else {
               throw err;
@@ -156,9 +238,14 @@ export function DiagnosisWorkbench({
           if (!mounted) return;
           setActiveScan(detail);
           sessionStorageSync.setActiveScanId(detail.scan_id);
+          void sessionStorageSync.cacheScanSnapshot(
+            detail,
+            resolveAssetUrl(detail.gradcam_image_url || detail.raw_image_url)
+          );
           onActiveScanChange(detail.scan_id);
         } else {
           setActiveScan(null);
+          sessionStorageSync.setActiveScanCache(null);
         }
       } catch (err) {
         if (!mounted) return;
@@ -186,6 +273,10 @@ export function DiagnosisWorkbench({
     setActiveScan(newScan);
     setSelectedStage("gradcam");
     sessionStorageSync.setActiveScanId(newScan.scan_id);
+    void sessionStorageSync.cacheScanSnapshot(
+      newScan,
+      resolveAssetUrl(newScan.gradcam_image_url || newScan.raw_image_url)
+    );
     onActiveScanChange(newScan.scan_id);
   };
 
@@ -193,6 +284,10 @@ export function DiagnosisWorkbench({
     setSelectedStage("gradcam");
     setActiveScan(slice);
     sessionStorageSync.setActiveScanId(slice.scan_id);
+    void sessionStorageSync.cacheScanSnapshot(
+      slice,
+      resolveAssetUrl(slice.gradcam_image_url || slice.raw_image_url)
+    );
     onActiveScanChange(slice.scan_id);
 
     if (!slice.stages_data_urls) {
@@ -207,6 +302,10 @@ export function DiagnosisWorkbench({
 
   const handleScanUpdated = (updated: ScanRecord) => {
     setActiveScan(updated);
+    void sessionStorageSync.cacheScanSnapshot(
+      updated,
+      resolveAssetUrl(updated.gradcam_image_url || updated.raw_image_url)
+    );
     setTriageBatch((prev) =>
       prev.map((item) => (item.scan_id === updated.scan_id ? updated : item))
     );
@@ -331,7 +430,7 @@ export function DiagnosisWorkbench({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-3 py-1.5 font-mono-telemetry text-xs text-slate-700">
+                <span className="max-w-full truncate rounded-lg border border-slate-200 bg-[#F8FAFC] px-3 py-1.5 font-mono-telemetry text-xs text-slate-700">
                   {activeScan.original_filename}
                 </span>
                 {onCompareLongitudinal && (
@@ -497,7 +596,7 @@ export function DiagnosisWorkbench({
               aria-label="Hybrid Diagnostic Pipeline Overview"
               className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4"
             >
-              {PIPELINE_STEPS.map((item) => {
+              {pipelineSteps.map((item) => {
                 const Icon = item.icon;
                 return (
                   <TiltCard key={item.step} maxTiltDeg={3.5} className="rounded-xl">

@@ -16,10 +16,11 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import StreamingResponse
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
-from app.database import get_database
+from app.database import get_database, record_audit_log
 from app.ml.predictor import CLASS_DISPLAY_MAP, NeuroXAIPredictor, get_predictor
 from app.ml.preprocessing import preprocess_bytes_with_stages
 from app.schemas import (
+    AdminScanDeleteResponse,
     ClinicalNotesUpdateRequest,
     GradcamMetrics,
     LesionAnnotation,
@@ -108,6 +109,11 @@ async def _fetch_authorized_scan(
 
 @router.post(
     "/analyze",
+    response_model=ScanRecordResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+@router.post(
+    "/predict",
     response_model=ScanRecordResponse,
     status_code=status.HTTP_201_CREATED,
 )
@@ -213,6 +219,14 @@ async def analyze_mri_scan(
     insert_res = await db["scans"].insert_one(scan_doc)
     scan_doc["_id"] = insert_res.inserted_id
     invalidate_admin_cache()
+    await record_audit_log(
+        db,
+        action="scan.predict",
+        actor_id=str(current_user["id"]),
+        actor_email=str(current_user["email"]),
+        target_id=scan_id,
+        detail=f"{result['predicted_class']} ({result['confidence']:.2f}%)",
+    )
     return serialize_scan_doc(scan_doc, stages_data_urls=stages_data_urls)
 
 
@@ -522,4 +536,42 @@ async def download_anonymized_case_bundle(
         io.BytesIO(zip_bytes),
         media_type="application/zip",
         headers=headers,
+    )
+
+
+@router.delete("/scans/{scan_id}", response_model=AdminScanDeleteResponse)
+async def delete_authorized_scan(
+    scan_id: str,
+    current_user: Dict[str, Any] = Depends(require_doctor_or_admin),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    storage: StorageService = Depends(get_storage_service),
+) -> AdminScanDeleteResponse:
+    """Delete an authorized scan (doctor own scan or admin) from MongoDB and local disk."""
+    await _fetch_authorized_scan(scan_id, current_user, db)
+    delete_res = await db["scans"].delete_one({"scan_id": scan_id})
+    if delete_res.deleted_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Scan '{scan_id}' not found.",
+        )
+
+    deleted_files = 0
+    try:
+        deleted_files = storage.delete_scan_images(scan_id)
+    except ValueError:
+        deleted_files = 0
+
+    invalidate_admin_cache()
+    await record_audit_log(
+        db,
+        action="scan.delete",
+        actor_id=str(current_user["id"]),
+        actor_email=str(current_user["email"]),
+        target_id=scan_id,
+        detail=f"Deleted scan {scan_id} ({deleted_files} disk artifacts).",
+    )
+    return AdminScanDeleteResponse(
+        scan_id=scan_id,
+        deleted_files=deleted_files,
+        message=f"Deleted scan {scan_id} from MongoDB and cleaned {deleted_files} disk artifact(s).",
     )

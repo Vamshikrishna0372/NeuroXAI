@@ -65,13 +65,16 @@ class PasswordChangeResponse(BaseModel):
 class GoogleAuthRequest(BaseModel):
     credential: Optional[str] = Field(default=None, min_length=10)
     id_token: Optional[str] = Field(default=None, min_length=10)
+    access_token: Optional[str] = Field(default=None, min_length=10)
 
     @model_validator(mode="after")
     def _normalize_google_credential(self) -> "GoogleAuthRequest":
         token_value = (self.credential or self.id_token or "").strip()
-        if len(token_value) < 10:
-            raise ValueError("Missing valid Google ID credential or id_token.")
-        self.credential = token_value
+        access_value = (self.access_token or "").strip()
+        if len(token_value) < 10 and len(access_value) < 10:
+            raise ValueError("Missing valid Google ID credential, id_token, or access_token.")
+        self.credential = token_value or None
+        self.access_token = access_value or None
         return self
 
 
@@ -249,6 +252,7 @@ class AdminArtifactsStatusResponse(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     model_status: str = "pending"
+    model_ready: bool = False
     database: str = "in_memory"
     database_connected: bool
     db_ping_ms: Optional[float] = None

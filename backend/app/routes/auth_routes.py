@@ -7,6 +7,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Any, Dict
 
+import requests
 from bson import ObjectId
 from fastapi import APIRouter, Depends, HTTPException, status
 from google.auth.transport import requests as google_requests
@@ -79,7 +80,6 @@ async def register_doctor(
         ) from exc
 
     user_id = str(user_doc["_id"])
-    invalidate_admin_cache()
     token = create_access_token(
         user_id=user_id,
         email=normalized_email,
@@ -115,7 +115,6 @@ async def login_user(
         )
 
     user_id = str(user_doc["_id"])
-    invalidate_admin_cache()
     token = create_access_token(
         user_id=user_id,
         email=normalized_email,
@@ -128,39 +127,89 @@ async def login_user(
     )
 
 
+def _verify_google_access_token(access_token_str: str, expected_client_id: str) -> Dict[str, Any]:
+    """Verify a Google OAuth2 access token via tokeninfo audience check and userinfo."""
+    tokeninfo_resp = requests.get(
+        "https://oauth2.googleapis.com/tokeninfo",
+        params={"access_token": access_token_str},
+        timeout=8,
+    )
+    if tokeninfo_resp.status_code != 200:
+        raise ValueError("invalid_access_token")
+
+    tokeninfo = tokeninfo_resp.json()
+    token_aud = str(tokeninfo.get("aud") or tokeninfo.get("azp") or "").strip().strip("\"'")
+    if token_aud != expected_client_id:
+        raise ValueError("audience_mismatch")
+
+    userinfo_resp = requests.get(
+        "https://www.googleapis.com/oauth2/v3/userinfo",
+        headers={"Authorization": f"Bearer {access_token_str}"},
+        timeout=8,
+    )
+    if userinfo_resp.status_code != 200:
+        raise ValueError("userinfo_failed")
+
+    userinfo = userinfo_resp.json()
+    email_verified_raw = userinfo.get("email_verified", tokeninfo.get("email_verified"))
+    email_verified = (
+        email_verified_raw is True or str(email_verified_raw).strip().lower() == "true"
+    )
+    return {
+        "email": userinfo.get("email") or tokeninfo.get("email"),
+        "email_verified": email_verified,
+        "sub": userinfo.get("sub") or tokeninfo.get("sub") or "",
+        "name": userinfo.get("name") or "",
+    }
+
+
 @router.post("/google", response_model=TokenResponse)
 async def authenticate_with_google(
     payload: GoogleAuthRequest,
     db: AsyncIOMotorDatabase = Depends(get_database),
 ) -> TokenResponse:
-    """Cryptographically verify a Google ID token and issue a NeuroXAI Bearer JWT."""
+    """Cryptographically verify a Google ID token or OAuth2 access token and issue a NeuroXAI Bearer JWT."""
     settings = get_settings()
     client_id = settings.GOOGLE_CLIENT_ID.strip().strip("\"'")
     if not client_id:
-        logger.warning("Google OAuth rejected: reason=missing_client_id")
+        logger.warning("Google OAuth rejected: reason=missing_google_client_id")
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Google OAuth is not configured on the backend (GOOGLE_CLIENT_ID is empty).",
+            detail="Google OAuth missing_google_client_id: GOOGLE_CLIENT_ID is empty on backend.",
         )
 
     token_str = (payload.credential or payload.id_token or "").strip()
+    access_token_str = (payload.access_token or "").strip()
     try:
-        id_info = await asyncio.to_thread(
-            id_token.verify_oauth2_token,
-            token_str,
-            google_requests.Request(),
-            client_id,
-            clock_skew_in_seconds=10,
-        )
+        if token_str:
+            id_info = await asyncio.to_thread(
+                id_token.verify_oauth2_token,
+                token_str,
+                google_requests.Request(),
+                client_id,
+                clock_skew_in_seconds=10,
+            )
+        else:
+            id_info = await asyncio.to_thread(
+                _verify_google_access_token,
+                access_token_str,
+                client_id,
+            )
     except Exception as exc:
         err_lower = str(exc).lower()
-        reason = "audience_mismatch" if ("audience" in err_lower or "aud" in err_lower) else "invalid_token"
+        if "audience" in err_lower or "aud" in err_lower or "wrong recipient" in err_lower:
+            reason = "audience_mismatch"
+            detail_msg = (
+                "Google Client ID audience mismatch (audience_mismatch): "
+                "verify GOOGLE_CLIENT_ID matches VITE_GOOGLE_CLIENT_ID."
+            )
+        elif "expired" in err_lower or "too late" in err_lower or "used too early" in err_lower:
+            reason = "expired_token"
+            detail_msg = "Google OAuth expired_token: credential expired. Please sign in with Google again."
+        else:
+            reason = "invalid_token"
+            detail_msg = "Google OAuth invalid_token: token could not be verified."
         logger.warning("Google OAuth rejected: reason=%s", reason)
-        detail_msg = (
-            "Google Client ID audience mismatch. Verify GOOGLE_CLIENT_ID matches VITE_GOOGLE_CLIENT_ID."
-            if reason == "audience_mismatch"
-            else "Invalid or expired Google ID token."
-        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=detail_msg,
@@ -217,7 +266,6 @@ async def authenticate_with_google(
                 raise
 
     user_id = str(user_doc["_id"])
-    invalidate_admin_cache()
     token = create_access_token(
         user_id=user_id,
         email=normalized_email,

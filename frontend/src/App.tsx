@@ -48,7 +48,7 @@ function WorkspaceRouteFallback() {
 }
 
 function WorkspaceShell() {
-  const { user, isAuthenticated, isValidatingSession, refreshUser, logout } = useAuth();
+  const { user, isAuthenticated, isValidatingSession, authError, refreshUser, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<WorkspaceTab>(() =>
     sessionStorageSync.getActiveTab()
   );
@@ -62,9 +62,17 @@ function WorkspaceShell() {
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [phantomStageSignal, setPhantomStageSignal] = useState(0);
   const [unauthView, setUnauthView] = useState<"landing" | "auth">(() =>
-    typeof window !== "undefined" && window.location.hash === "#auth" ? "auth" : "landing"
+    typeof window !== "undefined" && (window.location.hash === "#auth" || Boolean(authError))
+      ? "auth"
+      : "landing"
   );
   const [initialAuthMode, setInitialAuthMode] = useState<"login" | "register">("login");
+
+  useEffect(() => {
+    if (authError && !isAuthenticated) {
+      setUnauthView("auth");
+    }
+  }, [authError, isAuthenticated]);
 
   // Global Ctrl+K / Cmd+K Clinical Command Palette shortcut
   useEffect(() => {
@@ -245,6 +253,13 @@ function WorkspaceShell() {
                       setActiveScanId(scanId);
                       sessionStorageSync.setActiveScanId(scanId);
                       handleSelectTab("workbench");
+                    }}
+                    onScanDeleted={(deletedScanId) => {
+                      if (activeScanId === deletedScanId) {
+                        setActiveScanId(null);
+                        sessionStorageSync.setActiveScanId(null);
+                        sessionStorageSync.setActiveScanCache(null);
+                      }
                     }}
                   />
                 </Suspense>

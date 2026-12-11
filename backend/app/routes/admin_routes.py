@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from app.config import get_settings
-from app.database import get_database
+from app.database import get_database, record_audit_log
 from app.ml.predictor import NeuroXAIPredictor, get_predictor
 from app.routes.scan_routes import serialize_scan_doc
 from app.schemas import (
@@ -163,6 +163,14 @@ async def toggle_user_active_status(
     invalidate_admin_cache()
 
     action_label = "activated" if new_status else "deactivated"
+    await record_audit_log(
+        db,
+        action=f"admin.user.{action_label}",
+        actor_id=str(current_user["id"]),
+        actor_email=str(current_user["email"]),
+        target_id=str(target_oid),
+        detail=f"{target_user['email']} {action_label}",
+    )
     return UserStatusToggleResponse(
         id=str(target_oid),
         email=str(target_user["email"]),
@@ -206,6 +214,14 @@ async def update_user_role(
         {"$set": {"role": payload.role}},
     )
     invalidate_admin_cache()
+    await record_audit_log(
+        db,
+        action="admin.user.role",
+        actor_id=str(current_user["id"]),
+        actor_email=str(current_user["email"]),
+        target_id=str(target_oid),
+        detail=f"{target_user['email']} -> {payload.role}",
+    )
 
     return UserRoleUpdateResponse(
         id=str(target_oid),
@@ -237,6 +253,14 @@ async def admin_delete_scan(
         deleted_files = 0
 
     invalidate_admin_cache()
+    await record_audit_log(
+        db,
+        action="admin.scan.delete",
+        actor_id=str(current_user["id"]),
+        actor_email=str(current_user["email"]),
+        target_id=scan_id,
+        detail=f"Deleted scan {scan_id} ({deleted_files} disk artifacts).",
+    )
     return AdminScanDeleteResponse(
         scan_id=scan_id,
         deleted_files=deleted_files,

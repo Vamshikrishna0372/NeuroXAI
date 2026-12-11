@@ -49,7 +49,7 @@ const HERO_PRESETS = [
 const CLINICAL_PILLARS = [
   {
     title: "4-Class Hybrid CNN + GWO",
-    detail: "EfficientNet-B0 + Vision Transformer fusion compacted 512 → 182 dims.",
+    detail: "EfficientNet-B0 + Vision Transformer fusion compacted dynamically via Grey Wolf Optimization.",
     icon: Cpu,
     accent: "text-[#0D9488]",
   },
@@ -76,9 +76,14 @@ export function LandingExperience({ onEnterAuth }: LandingExperienceProps) {
     const unsub = subscribeServerWakeState((state) => {
       setWakeNotice(state.status === "waking" ? state.message : null);
     });
-    // Wake Render backend silently in the background as soon as clinician opens landing page
-    void apiClient.getHealth().catch(() => {});
-    return unsub;
+    // Defer remote Render cold-start ping slightly after first paint so initial UI renders < 100ms
+    const timer = window.setTimeout(() => {
+      apiClient.warmupServer();
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      unsub();
+    };
   }, []);
 
   const activePreset = HERO_PRESETS[presetIdx];
@@ -183,7 +188,7 @@ export function LandingExperience({ onEnterAuth }: LandingExperienceProps) {
             </div>
 
             <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl lg:text-[40px] lg:leading-[1.12]">
-              Precision Brain MRI Tumor Classification &amp; 3D Lesion Localization
+              Precision Brain MRI Tumor Classification
             </h1>
 
             <p className="max-w-xl text-sm leading-relaxed text-slate-600 sm:text-base">

@@ -120,6 +120,7 @@ def create_app() -> FastAPI:
         return HealthResponse(
             status="ok",
             model_status="ready" if predictor.is_loaded else "pending",
+            model_ready=predictor.is_loaded,
             database=storage_mode if db_connected else "offline",
             database_connected=db_connected,
             db_ping_ms=db_ping_ms,

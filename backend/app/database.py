@@ -64,7 +64,7 @@ async def measure_db_ping_ms(db: Optional[AsyncIOMotorDatabase] = None) -> Tuple
 
 
 async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
-    """Create required unique and compound query indexes on users and scans collections."""
+    """Create required unique and compound query indexes on users, scans, and audit_logs."""
     users = db["users"]
     await users.create_index("email", unique=True, name="idx_users_email_unique")
     await users.create_index([("role", 1), ("is_active", 1)], name="idx_users_role_active")
@@ -85,6 +85,34 @@ async def ensure_indexes(db: AsyncIOMotorDatabase) -> None:
         [("predicted_class", 1), ("created_at", -1)],
         name="idx_scans_class_created",
     )
+
+    audit_logs = db["audit_logs"]
+    await audit_logs.create_index([("created_at", -1)], name="idx_audit_logs_created_desc")
+
+
+async def record_audit_log(
+    db: AsyncIOMotorDatabase,
+    *,
+    action: str,
+    actor_id: str,
+    actor_email: str,
+    target_id: Optional[str] = None,
+    detail: str = "",
+) -> None:
+    """Best-effort insert into the audit_logs collection without blocking requests."""
+    try:
+        await db["audit_logs"].insert_one(
+            {
+                "action": action,
+                "actor_id": actor_id,
+                "actor_email": actor_email,
+                "target_id": target_id,
+                "detail": detail,
+                "created_at": datetime.now(timezone.utc),
+            }
+        )
+    except Exception:
+        pass
 
 
 async def seed_default_admin(db: AsyncIOMotorDatabase) -> Dict[str, Any]:

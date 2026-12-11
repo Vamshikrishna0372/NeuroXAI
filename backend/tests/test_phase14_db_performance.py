@@ -211,9 +211,13 @@ async def test_configured_live_mongodb_if_present():
 async def test_compound_indexes_gzip_cache_headers_and_sub50ms_latency(perf_env):
     app, db = perf_env
 
-    # 1. Verify required compound indexes exist
+    # 1. Verify required 3-collection indexes exist (users, scans, audit_logs)
+    collections = set(await db.list_collection_names())
+    assert collections.issubset({"users", "scans", "audit_logs"})
+
     user_indexes = await db["users"].index_information()
     scan_indexes = await db["scans"].index_information()
+    audit_indexes = await db["audit_logs"].index_information()
 
     assert "idx_users_email_unique" in user_indexes
     assert "idx_users_role_active" in user_indexes
@@ -224,6 +228,8 @@ async def test_compound_indexes_gzip_cache_headers_and_sub50ms_latency(perf_env)
     assert "idx_scans_user_class_created" in scan_indexes
     assert "idx_scans_user_flagged_created" in scan_indexes
     assert "idx_scans_class_created" in scan_indexes
+
+    assert "idx_audit_logs_created_desc" in audit_indexes
 
     # Direct ping helper test
     connected, ping_ms, storage_mode = await measure_db_ping_ms(db)
@@ -240,6 +246,8 @@ async def test_compound_indexes_gzip_cache_headers_and_sub50ms_latency(perf_env)
         assert health_res.status_code == 200
         health_json = health_res.json()
         assert health_json["database_connected"] is True
+        assert health_json["model_ready"] is True
+        assert health_json["model_loaded"] is True
         assert health_json["db_ping_ms"] is not None
         assert health_json["storage_mode"] in {"mongodb_atlas", "local_mongo", "in_memory"}
 

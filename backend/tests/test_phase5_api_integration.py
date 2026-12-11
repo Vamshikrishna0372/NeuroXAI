@@ -454,3 +454,25 @@ async def test_full_api_diagnosis_rbac_stress_pdf_and_admin(api_env) -> None:
     assert (await client.get(f"/api/scans/{scan_id}", headers=admin_headers)).status_code == 404
     for bucket in ("raw", "clahe", "gradcam"):
         assert not (uploads_dir / bucket / f"{scan_id}.png").exists()
+
+    # 8. POST /api/predict alias & Doctor own-scan DELETE /api/scans/{scan_id} with RBAC isolation
+    pred_res = await client.post(
+        "/api/predict",
+        headers=headers_a,
+        files={"file": ("patient_axial_predict.png", mri_bytes, "image/png")},
+        data={"scan_code": "MRI-PRED-01", "patient_label": "CASE-PRED"},
+    )
+    assert pred_res.status_code == 201
+    pred_scan_id = pred_res.json()["scan_id"]
+
+    # Doctor B cannot delete Doctor A's scan -> 403
+    del_forbidden = await client.delete(f"/api/scans/{pred_scan_id}", headers=headers_b)
+    assert del_forbidden.status_code == 403
+
+    # Doctor A deletes own scan -> 200 & removed from MongoDB + disk
+    del_own = await client.delete(f"/api/scans/{pred_scan_id}", headers=headers_a)
+    assert del_own.status_code == 200
+    assert del_own.json()["deleted_files"] == 3
+    assert (await client.get(f"/api/scans/{pred_scan_id}", headers=headers_a)).status_code == 404
+    for bucket in ("raw", "clahe", "gradcam"):
+        assert not (uploads_dir / bucket / f"{pred_scan_id}.png").exists()

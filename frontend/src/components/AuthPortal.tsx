@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
-import { GoogleLogin, type CredentialResponse } from "@react-oauth/google";
+import { useGoogleOAuth, type CredentialResponse } from "@react-oauth/google";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
   Activity,
@@ -32,8 +32,102 @@ interface AuthPortalProps {
 
 const GOOGLE_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "").trim();
 
+interface GoogleAccountsIdApi {
+  initialize: (config: {
+    client_id: string;
+    callback: (response: CredentialResponse) => void;
+    ux_mode?: "popup" | "redirect";
+  }) => void;
+  renderButton: (
+    parent: HTMLElement,
+    options: {
+      type?: "standard" | "icon";
+      theme?: "outline" | "filled_blue" | "filled_black";
+      size?: "large" | "medium" | "small";
+      text?: "signin_with" | "signup_with" | "continue_with" | "signin";
+      shape?: "rectangular" | "pill" | "circle" | "square";
+      width?: string | number;
+    }
+  ) => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: GoogleAccountsIdApi;
+      };
+    };
+  }
+}
+
+let gsiInitializedClientId: string | null = null;
+let activeGoogleCredentialHandler: ((response: CredentialResponse) => void) | null = null;
+
+function SingleInitGoogleButton({
+  onSuccess,
+  onError,
+}: {
+  onSuccess: (response: CredentialResponse) => void;
+  onError: () => void;
+}) {
+  const { clientId, scriptLoadedSuccessfully } = useGoogleOAuth();
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    activeGoogleCredentialHandler = (response: CredentialResponse) => {
+      if (!response?.credential) {
+        onError();
+        return;
+      }
+      onSuccess(response);
+    };
+  }, [onSuccess, onError]);
+
+  useEffect(() => {
+    if (!scriptLoadedSuccessfully || !clientId || clientId === "unconfigured") return;
+    const gsi = window.google?.accounts?.id;
+    const container = containerRef.current;
+    if (!gsi || !container) return;
+
+    // Guard against React StrictMode double-mounts and Sign In / Landing toggles
+    if (gsiInitializedClientId !== clientId) {
+      gsi.initialize({
+        client_id: clientId,
+        callback: (response) => {
+          activeGoogleCredentialHandler?.(response);
+        },
+        ux_mode: "popup",
+      });
+      gsiInitializedClientId = clientId;
+    }
+
+    container.replaceChildren();
+    gsi.renderButton(container, {
+      type: "standard",
+      theme: "outline",
+      size: "large",
+      text: "continue_with",
+      shape: "rectangular",
+      width: 384,
+    });
+  }, [clientId, scriptLoadedSuccessfully]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="flex min-h-[48px] w-full items-center justify-center overflow-hidden rounded-xl"
+    />
+  );
+}
+
+function detectMobileOAuthViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia("(max-width: 767px), (pointer: coarse)").matches;
+}
+
 export function AuthPortal({ initialMode = "login", onBackToLanding }: AuthPortalProps) {
-  const { login, register, loginWithGoogle } = useAuth();
+  const { login, register, loginWithGoogle, authError, clearAuthError } = useAuth();
   const shouldReduceMotion = useReducedMotion();
   const [mode, setMode] = useState<AuthMode>(initialMode);
 
@@ -47,27 +141,22 @@ export function AuthPortal({ initialMode = "login", onBackToLanding }: AuthPorta
   const [showGoogleOriginTip, setShowGoogleOriginTip] = useState(false);
   const [wakeMessage, setWakeMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const googleContainerRef = useRef<HTMLDivElement | null>(null);
-  const [googleBtnWidth, setGoogleBtnWidth] = useState<number>(() =>
-    typeof window !== "undefined" && window.innerWidth < 420
-      ? Math.max(window.innerWidth - 72, 260)
-      : 384
-  );
+  const [isMobileOAuth, setIsMobileOAuth] = useState<boolean>(detectMobileOAuthViewport);
 
   useEffect(() => {
-    const el = googleContainerRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const updateWidth = () => {
-      const measured = Math.round(el.getBoundingClientRect().width);
-      if (measured > 0) {
-        const clamped = Math.min(Math.max(measured, 240), 400);
-        setGoogleBtnWidth((prev) => (Math.abs(prev - clamped) >= 4 ? clamped : prev));
-      }
-    };
-    updateWidth();
-    const observer = new ResizeObserver(updateWidth);
-    observer.observe(el);
-    return () => observer.disconnect();
+    if (authError) {
+      setErrorMessage(authError);
+      setShowGoogleOriginTip(true);
+    }
+  }, [authError]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 767px), (pointer: coarse)");
+    const sync = () => setIsMobileOAuth(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
   }, []);
 
   useEffect(() => {
@@ -78,15 +167,21 @@ export function AuthPortal({ initialMode = "login", onBackToLanding }: AuthPorta
     const unsubscribe = subscribeServerWakeState((state) => {
       setWakeMessage(state.status === "waking" ? state.message : null);
     });
-    // Trigger background wake-up ping immediately so Render starts spinning up before login click
-    void apiClient.getHealth().catch(() => {});
-    return unsubscribe;
+    // Defer optional remote Render warm-up after first paint so local UI renders instantaneously
+    const timer = window.setTimeout(() => {
+      apiClient.warmupServer();
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
   }, []);
 
   const handleModeSwitch = (nextMode: AuthMode) => {
     setMode(nextMode);
     setErrorMessage(null);
     setShowGoogleOriginTip(false);
+    clearAuthError();
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -146,6 +241,7 @@ export function AuthPortal({ initialMode = "login", onBackToLanding }: AuthPorta
 
     setIsSubmitting(true);
     setShowGoogleOriginTip(false);
+    clearAuthError();
     try {
       await loginWithGoogle(credentialResponse.credential);
     } catch (err) {
@@ -157,6 +253,31 @@ export function AuthPortal({ initialMode = "login", onBackToLanding }: AuthPorta
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleMobileGoogleRedirect = () => {
+    if (!GOOGLE_CLIENT_ID || typeof window === "undefined") return;
+    setErrorMessage(null);
+    clearAuthError();
+    setShowGoogleOriginTip(false);
+
+    const stateBytes = new Uint8Array(16);
+    if (window.crypto?.getRandomValues) {
+      window.crypto.getRandomValues(stateBytes);
+    }
+    const oauthState = Array.from(stateBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    sessionStorage.setItem("neuroxai_oauth_state", oauthState);
+
+    const params = new URLSearchParams({
+      client_id: GOOGLE_CLIENT_ID,
+      redirect_uri: window.location.origin,
+      response_type: "token",
+      scope: "openid email profile",
+      include_granted_scopes: "true",
+      prompt: "select_account",
+      state: oauthState,
+    });
+    window.location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`);
   };
 
   return (
@@ -511,11 +632,35 @@ export function AuthPortal({ initialMode = "login", onBackToLanding }: AuthPorta
 
             {GOOGLE_CLIENT_ID ? (
               <div className="space-y-2.5">
-                <div
-                  ref={googleContainerRef}
-                  className="flex min-h-[48px] w-full items-center justify-center overflow-hidden rounded-xl"
-                >
-                  <GoogleLogin
+                {isMobileOAuth ? (
+                  <button
+                    type="button"
+                    onClick={handleMobileGoogleRedirect}
+                    disabled={isSubmitting}
+                    className="inline-flex min-h-[48px] w-full cursor-pointer items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white px-4 text-sm font-semibold text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition-all hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="#4285F4"
+                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                      />
+                      <path
+                        fill="#EA4335"
+                        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                      />
+                    </svg>
+                    <span>Continue with Google</span>
+                  </button>
+                ) : (
+                  <SingleInitGoogleButton
                     onSuccess={handleGoogleSuccess}
                     onError={() => {
                       setErrorMessage(
@@ -523,25 +668,37 @@ export function AuthPortal({ initialMode = "login", onBackToLanding }: AuthPorta
                       );
                       setShowGoogleOriginTip(true);
                     }}
-                    text="continue_with"
-                    theme="outline"
-                    size="large"
-                    shape="rectangular"
-                    width={String(googleBtnWidth)}
                   />
-                </div>
-                {showGoogleOriginTip && (
+                )}
+                {(showGoogleOriginTip ||
+                  (typeof window !== "undefined" && window.location.hostname === "127.0.0.1")) && (
                   <div
                     role="status"
-                    className="rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950"
+                    className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3.5 py-2.5 text-xs leading-relaxed text-amber-950"
                   >
-                    <strong>Origin Check:</strong> Ensure{" "}
-                    <code className="font-mono-telemetry font-bold">
-                      {typeof window !== "undefined" ? window.location.origin : "http://localhost:5173"}
-                    </code>{" "}
-                    is listed under Authorised JavaScript Origins in Google Cloud Console (note that{" "}
-                    <code className="font-mono-telemetry">localhost:5173</code> and{" "}
-                    <code className="font-mono-telemetry">127.0.0.1:5173</code> are distinct origins).
+                    <div>
+                      <strong>Origin / Redirect Check:</strong> Ensure{" "}
+                      <code className="font-mono-telemetry font-bold">
+                        {typeof window !== "undefined" ? window.location.origin : "http://localhost:5173"}
+                      </code>{" "}
+                      is listed under Authorised JavaScript Origins and Authorised Redirect URIs in Google Cloud Console (note that{" "}
+                      <code className="font-mono-telemetry">localhost:5173</code> and{" "}
+                      <code className="font-mono-telemetry">127.0.0.1:5173</code> are distinct origins).
+                    </div>
+                    {typeof window !== "undefined" && window.location.hostname === "127.0.0.1" && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.location.href = window.location.href.replace(
+                            "://127.0.0.1",
+                            "://localhost"
+                          );
+                        }}
+                        className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center rounded-lg border border-amber-300 bg-white px-3 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0284C7]"
+                      >
+                        Switch to http://localhost:{window.location.port || "5173"} for Google OAuth
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

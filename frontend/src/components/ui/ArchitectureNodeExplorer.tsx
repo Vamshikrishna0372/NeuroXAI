@@ -13,79 +13,111 @@ interface PipelineNodeSpec {
   branchTag: string;
 }
 
-const PIPELINE_NODES: PipelineNodeSpec[] = [
-  {
-    id: "input",
-    shortTitle: "224×224 CLAHE",
-    fullTitle: "4-Stage Clinical MRI Normalization",
-    tensorShape: "(1, 224, 224, 3) float32",
-    clinicalRole:
-      "Standardizes raw T1/T2 MRI slices via bilinear scaling, 5×5 Gaussian noise suppression, and CLAHE contrast enhancement (2.0, 8×8) to sharpen tumor margins.",
-    telemetry: "Stage 1–4 • [0.0, 1.0] dynamic range",
-    icon: ScanLine,
-    branchTag: "PREPROCESS",
-  },
-  {
-    id: "cnn",
-    shortTitle: "EfficientNet-B0",
-    fullTitle: "Branch A: Local Spatial CNN Extractor",
-    tensorShape: "(1, 256) float32",
-    clinicalRole:
-      "Captures fine-grained local boundary texture, peritumoral edema gradients, and contrast-enhancing ring morphology via top_activation (7×7×1280).",
-    telemetry: "Local Spatial Branch • Dense+BN+Dropout",
-    icon: Layers,
-    branchTag: "BRANCH A",
-  },
-  {
-    id: "vit",
-    shortTitle: "ViT Patch Attention",
-    fullTitle: "Branch B: Global Vision Transformer",
-    tensorShape: "196×128 → (1, 256)",
-    clinicalRole:
-      "Models global hemispheric symmetry, midline shift, and cross-lobe structural relationships across 196 non-overlapping 16×16 MRI patches.",
-    telemetry: "4-Head Attention × 2 Encoder Blocks",
-    icon: GitBranch,
-    branchTag: "BRANCH B",
-  },
-  {
-    id: "fusion",
-    shortTitle: "512-D SE Fusion",
-    fullTitle: "Squeeze-and-Excitation Attention Fusion",
-    tensorShape: "(1, 512) float32",
-    clinicalRole:
-      "Adaptively re-weights local CNN and global ViT channels so diagnostic lesion cues dominate over scanner acquisition noise.",
-    telemetry: "Channel Gating • fusion_features",
-    icon: Sparkles,
-    branchTag: "FUSION",
-  },
-  {
-    id: "gwo",
-    shortTitle: "GWO (512 → 182)",
-    fullTitle: "Grey Wolf Optimization Feature Selector",
-    tensorShape: "(1, 182) compact mask",
-    clinicalRole:
-      "Prunes redundant or noise-sensitive embeddings using Alpha/Beta/Delta swarm leadership, improving generalization under MRI artifacts.",
-    telemetry: "~64.5% Dimensionality Reduction",
-    icon: Cpu,
-    branchTag: "OPTIMIZER",
-  },
-  {
-    id: "output",
-    shortTitle: "Grad-CAM & 4-Class",
-    fullTitle: "Explainable Decision & Spatial Telemetry",
-    tensorShape: "(1, 4) + 224×224 CAM",
-    clinicalRole:
-      "Computes calibrated probabilities across Glioma, Meningioma, Pituitary, and No-Tumor alongside peak activation, coverage %, and anatomical quadrant.",
-    telemetry: "Single-Terminal In-Process Inference",
-    icon: Eye,
-    branchTag: "OUTPUT",
-  },
-];
+interface ArchitectureNodeExplorerProps {
+  selectedFeatures?: number;
+  totalFeatures?: number;
+  reductionPercent?: number;
+}
 
-export function ArchitectureNodeExplorer() {
+function buildPipelineNodes(
+  selectedFeatures?: number,
+  totalFeatures?: number,
+  reductionPercent?: number
+): PipelineNodeSpec[] {
+  const total = totalFeatures && totalFeatures > 0 ? totalFeatures : 512;
+  const hasGwoCount = typeof selectedFeatures === "number" && selectedFeatures > 0;
+  const gwoShort = hasGwoCount ? `GWO (${total} → ${selectedFeatures})` : "GWO Swarm Mask";
+  const gwoTensor = hasGwoCount ? `(1, ${selectedFeatures}) compact mask` : `(1, ≤${total}) compact mask`;
+  const computedReduction =
+    typeof reductionPercent === "number" && reductionPercent > 0
+      ? reductionPercent
+      : hasGwoCount
+        ? ((total - selectedFeatures) / total) * 100
+        : null;
+  const gwoTelemetry =
+    computedReduction !== null
+      ? `${computedReduction.toFixed(1)}% Dimensionality Reduction`
+      : "Adaptive Alpha/Beta/Delta Compaction";
+
+  return [
+    {
+      id: "input",
+      shortTitle: "224×224 CLAHE",
+      fullTitle: "4-Stage Clinical MRI Normalization",
+      tensorShape: "(1, 224, 224, 3) float32",
+      clinicalRole:
+        "Standardizes raw T1/T2 MRI slices via bilinear scaling, 5×5 Gaussian noise suppression, and CLAHE contrast enhancement (2.0, 8×8) to sharpen tumor margins.",
+      telemetry: "Stage 1–4 • [0.0, 1.0] dynamic range",
+      icon: ScanLine,
+      branchTag: "PREPROCESS",
+    },
+    {
+      id: "cnn",
+      shortTitle: "EfficientNet-B0",
+      fullTitle: "Branch A: Local Spatial CNN Extractor",
+      tensorShape: "(1, 256) float32",
+      clinicalRole:
+        "Captures fine-grained local boundary texture, peritumoral edema gradients, and contrast-enhancing ring morphology via top_activation (7×7×1280).",
+      telemetry: "Local Spatial Branch • Dense+BN+Dropout",
+      icon: Layers,
+      branchTag: "BRANCH A",
+    },
+    {
+      id: "vit",
+      shortTitle: "ViT Patch Attention",
+      fullTitle: "Branch B: Global Vision Transformer",
+      tensorShape: "196×128 → (1, 256)",
+      clinicalRole:
+        "Models global hemispheric symmetry, midline shift, and cross-lobe structural relationships across 196 non-overlapping 16×16 MRI patches.",
+      telemetry: "4-Head Attention × 2 Encoder Blocks",
+      icon: GitBranch,
+      branchTag: "BRANCH B",
+    },
+    {
+      id: "fusion",
+      shortTitle: "512-D SE Fusion",
+      fullTitle: "Squeeze-and-Excitation Attention Fusion",
+      tensorShape: "(1, 512) float32",
+      clinicalRole:
+        "Adaptively re-weights local CNN and global ViT channels so diagnostic lesion cues dominate over scanner acquisition noise.",
+      telemetry: "Channel Gating • fusion_features",
+      icon: Sparkles,
+      branchTag: "FUSION",
+    },
+    {
+      id: "gwo",
+      shortTitle: gwoShort,
+      fullTitle: "Grey Wolf Optimization Feature Selector",
+      tensorShape: gwoTensor,
+      clinicalRole:
+        "Prunes redundant or noise-sensitive embeddings using Alpha/Beta/Delta swarm leadership, improving generalization under MRI artifacts.",
+      telemetry: gwoTelemetry,
+      icon: Cpu,
+      branchTag: "OPTIMIZER",
+    },
+    {
+      id: "output",
+      shortTitle: "Grad-CAM & 4-Class",
+      fullTitle: "Explainable Decision & Spatial Telemetry",
+      tensorShape: "(1, 4) + 224×224 CAM",
+      clinicalRole:
+        "Computes calibrated probabilities across Glioma, Meningioma, Pituitary, and No-Tumor alongside peak activation, coverage %, and anatomical quadrant.",
+      telemetry: "Single-Terminal In-Process Inference",
+      icon: Eye,
+      branchTag: "OUTPUT",
+    },
+  ];
+}
+
+export function ArchitectureNodeExplorer({
+  selectedFeatures,
+  totalFeatures,
+  reductionPercent,
+}: ArchitectureNodeExplorerProps = {}) {
   const [selectedId, setSelectedId] = useState<string>("gwo");
+  const pipelineNodes = buildPipelineNodes(selectedFeatures, totalFeatures, reductionPercent);
   const activeNode =
-    PIPELINE_NODES.find((node) => node.id === selectedId) ?? PIPELINE_NODES[0];
+    pipelineNodes.find((node) => node.id === selectedId) ?? pipelineNodes[0];
   const ActiveIcon = activeNode.icon;
 
   return (
@@ -110,7 +142,7 @@ export function ArchitectureNodeExplorer() {
         aria-label="NeuroXAI Pipeline Stages"
         className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3"
       >
-        {PIPELINE_NODES.map((node, index) => {
+        {pipelineNodes.map((node, index) => {
           const Icon = node.icon;
           const isSelected = node.id === activeNode.id;
           return (

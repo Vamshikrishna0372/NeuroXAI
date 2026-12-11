@@ -35,8 +35,20 @@ const DISPLAY_CLASS_NAMES: Record<string, string> = {
   pituitary: "Pituitary",
 };
 
+const COMPACT_CLASS_NAMES: Record<string, string> = {
+  glioma: "Glioma",
+  meningioma: "Mening.",
+  notumor: "No Tumor",
+  "no-tumor": "No Tumor",
+  pituitary: "Pituitary",
+};
+
 function toDisplayClass(raw: string): string {
   return DISPLAY_CLASS_NAMES[raw.trim().toLowerCase()] ?? raw;
+}
+
+function toCompactClass(raw: string): string {
+  return COMPACT_CLASS_NAMES[raw.trim().toLowerCase()] ?? raw;
 }
 
 export function ModelBenchmarksDashboard() {
@@ -96,10 +108,10 @@ export function ModelBenchmarksDashboard() {
   }
 
   const available = Boolean(benchmarks?.benchmarks_available);
-  const trainTotal = benchmarks?.dataset_splits?.train?.total ?? 5200;
-  const trainPerClass = benchmarks?.dataset_splits?.train?.samples_per_class_target ?? 1300;
-  const valTotal = benchmarks?.dataset_splits?.val?.total ?? 512;
-  const testTotal = benchmarks?.dataset_splits?.test?.total ?? 1311;
+  const trainTotal = benchmarks?.dataset_splits?.train?.total ?? 0;
+  const trainPerClass = benchmarks?.dataset_splits?.train?.samples_per_class_target ?? 0;
+  const valTotal = benchmarks?.dataset_splits?.val?.total ?? 0;
+  const testTotal = benchmarks?.dataset_splits?.test?.total ?? 0;
 
   const learningCurveData = (benchmarks?.training_history?.epochs ?? []).map(
     (epoch, idx) => ({
@@ -181,14 +193,14 @@ export function ModelBenchmarksDashboard() {
           </div>
 
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono-telemetry text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono-telemetry text-[11px] font-semibold tracking-wide ${
               available
-                ? "border-teal-200 bg-teal-50 text-teal-900"
-                : "border-amber-200 bg-amber-50 text-amber-900"
+                ? "border-teal-200 bg-teal-50/90 text-teal-900"
+                : "border-amber-200 bg-amber-50/90 text-amber-900"
             }`}
           >
             <span
-              className={`h-1.5 w-1.5 animate-pulse rounded-full ${
+              className={`h-1.5 w-1.5 rounded-full ${
                 available ? "bg-[#0D9488]" : "bg-amber-600"
               }`}
               aria-hidden="true"
@@ -197,7 +209,11 @@ export function ModelBenchmarksDashboard() {
           </span>
         </div>
 
-        <ArchitectureNodeExplorer />
+        <ArchitectureNodeExplorer
+          selectedFeatures={benchmarks?.gwo_optimization?.selected_features}
+          totalFeatures={benchmarks?.gwo_optimization?.total_features}
+          reductionPercent={benchmarks?.gwo_optimization?.reduction_percent}
+        />
       </section>
 
       {!available ? (
@@ -295,19 +311,92 @@ export function ModelBenchmarksDashboard() {
             </TiltCard>
           </div>
 
+          {/* Architecture Ablation & Backbone Comparison Cards */}
+          {benchmarks?.model_comparison && benchmarks.model_comparison.length > 0 && (
+            <section
+              aria-label="Backbone and GWO Ablation Comparison"
+              className="glass-panel rounded-2xl p-4 sm:p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Architecture Ablation &amp; GWO Comparison
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Feature dimensionality reduction vs. held-out classification fidelity
+                  </p>
+                </div>
+                <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono-telemetry text-[11px] font-semibold text-slate-700 tabular-nums">
+                  {benchmarks.model_comparison.length} EVALUATED PIPELINES
+                </span>
+              </div>
+
+              <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {benchmarks.model_comparison.map((item) => {
+                  const isGwo = item.model.toLowerCase().includes("gwo");
+                  return (
+                    <div
+                      key={item.model}
+                      className={`rounded-xl border p-3.5 transition-colors ${
+                        isGwo
+                          ? "border-teal-200/90 bg-teal-50/60"
+                          : "border-slate-200/90 bg-white/80"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-xs font-bold leading-snug text-slate-900">
+                          {item.model}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded border px-1.5 py-0.5 font-mono-telemetry text-[10px] font-semibold tabular-nums ${
+                            isGwo
+                              ? "border-teal-300 bg-white text-teal-900"
+                              : "border-slate-200 bg-slate-50 text-slate-700"
+                          }`}
+                        >
+                          {item.feature_dim}-D
+                        </span>
+                      </div>
+                      <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-200/70 pt-2.5 font-mono-telemetry text-[11px] tabular-nums">
+                        <div>
+                          <dt className="text-[10px] font-medium text-slate-500">ACC</dt>
+                          <dd className="mt-0.5 font-bold text-slate-900">
+                            {(item.test_accuracy * 100).toFixed(1)}%
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] font-medium text-slate-500">F1</dt>
+                          <dd className="mt-0.5 font-bold text-slate-900">
+                            {(item.macro_f1 * 100).toFixed(1)}%
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[10px] font-medium text-slate-500">AUC</dt>
+                          <dd className="mt-0.5 font-bold text-[#0F766E]">
+                            {(item.macro_roc_auc * 100).toFixed(1)}%
+                          </dd>
+                        </div>
+                      </dl>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {/* Charts Row 1: Learning Curves + GWO Convergence */}
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <section
               aria-label="Training and Validation Learning Curves"
-              className="glass-panel glass-card-hover rounded-2xl p-5"
+              className="glass-panel glass-card-hover rounded-2xl p-4 sm:p-5"
             >
               <h2 className="text-sm font-bold text-slate-900">
                 Training &amp; Validation Accuracy Curves (%)
               </h2>
               <p className="mt-0.5 text-xs text-slate-600">
-                Epoch progression across balanced 5,200 training vs. 512 validation scans
+                Epoch progression across balanced training vs. validation scans
               </p>
-              <div className="mt-4 h-[270px] w-full">
+              <div className="mt-4 h-[240px] w-full sm:h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={learningCurveData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -351,7 +440,7 @@ export function ModelBenchmarksDashboard() {
                 Best swarm fitness minimization &amp; selected feature dimensionality across
                 iterations
               </p>
-              <div className="mt-4 h-[270px] w-full">
+              <div className="mt-4 h-[240px] w-full sm:h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={gwoCurveData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -409,7 +498,7 @@ export function ModelBenchmarksDashboard() {
               <p className="mt-0.5 text-xs text-slate-600">
                 Untouched Testing/ evaluation split across all 4 diagnostic classes
               </p>
-              <div className="mt-4 h-[270px] w-full">
+              <div className="mt-4 h-[240px] w-full sm:h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={perClassData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -451,7 +540,7 @@ export function ModelBenchmarksDashboard() {
                 Baseline Hybrid (512-D) vs. Hybrid + GWO accuracy under noise, blur &amp;
                 motion perturbations
               </p>
-              <div className="mt-4 h-[270px] w-full">
+              <div className="mt-4 h-[240px] w-full sm:h-[300px]">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={robustnessData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
@@ -517,18 +606,20 @@ export function ModelBenchmarksDashboard() {
             </div>
 
             <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[520px] border-collapse text-center text-xs">
+              <table className="w-full table-fixed border-collapse text-center text-[11px] sm:table-auto sm:text-xs">
                 <thead>
                   <tr>
-                    <th className="border border-slate-200 bg-[#F8FAFC] px-3 py-2.5 text-left font-semibold text-slate-700">
-                      Actual \ Predicted
+                    <th className="w-[24%] border border-slate-200 bg-[#F8FAFC] px-1.5 py-2 text-left font-semibold text-slate-700 sm:w-auto sm:px-3 sm:py-2.5">
+                      <span className="sm:hidden">Act \ Pred</span>
+                      <span className="hidden sm:inline">Actual \ Predicted</span>
                     </th>
                     {classKeys.map((cls) => (
                       <th
                         key={cls}
-                        className="border border-slate-200 bg-[#F8FAFC] px-3 py-2.5 font-semibold text-slate-800"
+                        className="border border-slate-200 bg-[#F8FAFC] px-1 py-2 font-semibold text-slate-800 sm:px-3 sm:py-2.5"
                       >
-                        {toDisplayClass(cls)}
+                        <span className="sm:hidden">{toCompactClass(cls)}</span>
+                        <span className="hidden sm:inline">{toDisplayClass(cls)}</span>
                       </th>
                     ))}
                   </tr>
@@ -536,8 +627,13 @@ export function ModelBenchmarksDashboard() {
                 <tbody>
                   {confusionMatrix.map((row, rowIdx) => (
                     <tr key={classKeys[rowIdx] ?? rowIdx}>
-                      <th className="border border-slate-200 bg-[#F8FAFC] px-3 py-3 text-left font-semibold text-slate-800">
-                        {toDisplayClass(classKeys[rowIdx] ?? `Class ${rowIdx}`)}
+                      <th className="border border-slate-200 bg-[#F8FAFC] px-1.5 py-2 text-left font-semibold text-slate-800 sm:px-3 sm:py-3">
+                        <span className="sm:hidden">
+                          {toCompactClass(classKeys[rowIdx] ?? `C${rowIdx}`)}
+                        </span>
+                        <span className="hidden sm:inline">
+                          {toDisplayClass(classKeys[rowIdx] ?? `Class ${rowIdx}`)}
+                        </span>
                       </th>
                       {row.map((cellVal, colIdx) => {
                         const isDiag = rowIdx === colIdx;
@@ -553,7 +649,7 @@ export function ModelBenchmarksDashboard() {
                           <td
                             key={colIdx}
                             style={{ backgroundColor: bgColor }}
-                            className={`border border-slate-200 px-3 py-3 font-mono-telemetry text-sm font-bold ${textClass}`}
+                            className={`border border-slate-200 px-1 py-2 font-mono-telemetry text-xs font-bold tabular-nums sm:px-3 sm:py-3 sm:text-sm ${textClass}`}
                           >
                             {cellVal}
                           </td>

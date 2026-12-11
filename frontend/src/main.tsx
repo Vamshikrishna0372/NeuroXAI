@@ -7,9 +7,9 @@ import { App } from "./App";
 const googleClientId = (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? "").trim() || "unconfigured";
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode>
-    <GoogleOAuthProvider clientId={googleClientId}>
+  <GoogleOAuthProvider clientId={googleClientId}>
+    <StrictMode>
       <App />
-    </GoogleOAuthProvider>
-  </StrictMode>
+    </StrictMode>
+  </GoogleOAuthProvider>
 );

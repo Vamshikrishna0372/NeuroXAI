@@ -71,10 +71,16 @@ def _is_port_open(host: str, port: int, timeout: float = 0.4) -> bool:
     return False
 
 
-def _wait_for_http_ready(url: str, timeout_sec: float = 60.0) -> None:
+def _wait_for_http_ready(
+    url: str, timeout_sec: float = 120.0, proc: subprocess.Popen | None = None
+) -> None:
     deadline = time.time() + timeout_sec
     last_err = ""
     while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise RuntimeError(
+                f"Subprocess for {url} exited early with code {proc.returncode}"
+            )
         try:
             with urllib.request.urlopen(url, timeout=3.0) as resp:
                 if resp.status == 200:
@@ -135,7 +141,7 @@ def _build_temp_artifacts(art_dir: Path) -> None:
 
     rng = np.random.default_rng(42)
     mask = np.zeros(512, dtype=bool)
-    mask[:182] = True
+    mask[:197] = True
     rng.shuffle(mask)
     np.save(str(art_dir / "gwo_mask.npy"), mask)
 
@@ -185,16 +191,16 @@ def _build_temp_artifacts(art_dir: Path) -> None:
             "n_wolves": 12,
             "max_iter": 5,
             "total_features": 512,
-            "selected_features": 182,
-            "reduction_percent": 64.45,
+            "selected_features": 197,
+            "reduction_percent": 61.52,
             "best_fitness": 0.0684,
             "val_accuracy": 0.956,
             "convergence_history": [
                 {"iteration": 1, "best_fitness": 0.095, "val_accuracy": 0.935, "selected_features": 234, "a": 2.0},
                 {"iteration": 2, "best_fitness": 0.084, "val_accuracy": 0.944, "selected_features": 212, "a": 1.5},
-                {"iteration": 3, "best_fitness": 0.077, "val_accuracy": 0.950, "selected_features": 196, "a": 1.0},
-                {"iteration": 4, "best_fitness": 0.071, "val_accuracy": 0.954, "selected_features": 188, "a": 0.5},
-                {"iteration": 5, "best_fitness": 0.068, "val_accuracy": 0.956, "selected_features": 182, "a": 0.0},
+                {"iteration": 3, "best_fitness": 0.077, "val_accuracy": 0.950, "selected_features": 205, "a": 1.0},
+                {"iteration": 4, "best_fitness": 0.071, "val_accuracy": 0.954, "selected_features": 201, "a": 0.5},
+                {"iteration": 5, "best_fitness": 0.068, "val_accuracy": 0.956, "selected_features": 197, "a": 0.0},
             ],
         },
         "baseline_hybrid": {
@@ -388,13 +394,15 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
             )
-            _wait_for_http_ready(f"{backend_base}/api/health", timeout_sec=60.0)
+            _wait_for_http_ready(f"{backend_base}/api/health", timeout_sec=150.0, proc=uvicorn_proc)
             health_data = json.loads(
                 urllib.request.urlopen(f"{backend_base}/api/health", timeout=5.0)
                 .read()
                 .decode("utf-8")
             )
             assert health_data["database_connected"] is True
+            assert health_data["model_ready"] is True
+            assert health_data["model_loaded"] is True
             print(
                 f"[PASS] Live uvicorn backend ready on :{backend_port} (storage_mode={health_data.get('storage_mode')}, ping={health_data.get('db_ping_ms')}ms)"
             )
@@ -449,7 +457,13 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
 
                 # 1. Executive Landing Page (1440x900, 390x844, 360x800) & Mobile-First Auth Portal
                 page.goto(f"{frontend_base}/", wait_until="networkidle")
-                page.get_by_text("Precision Brain MRI Tumor Classification").wait_for(timeout=8000)
+                landing_h1 = page.locator("h1").first
+                landing_h1.wait_for(timeout=8000)
+                landing_title_text = (landing_h1.inner_text() or "").strip()
+                assert landing_title_text == "Precision Brain MRI Tumor Classification", (
+                    f"Unexpected Landing h1 title: {landing_title_text!r}"
+                )
+                assert "3D Lesion Localization" not in page.content(), "Legacy title suffix still present"
                 _assert_no_horizontal_overflow(page, "Landing Desktop 1440x900")
                 _assert_visible_buttons_touch_target(page, "Landing Desktop 1440x900")
                 page.get_by_role("group", name="Landing 3D Lesion Focus Presets").get_by_role(
@@ -467,11 +481,21 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 page.get_by_role("button", name="Sign In", exact=True).click()
                 page.locator("#auth-email").wait_for(timeout=5000)
 
+                frontend_env = dotenv_values(FRONTEND_ROOT / ".env")
+                has_google_cid = bool(str(frontend_env.get("VITE_GOOGLE_CLIENT_ID") or "").strip())
+
                 for mob_label, mob_vp in [("390x844", {"width": 390, "height": 844}), ("360x800", {"width": 360, "height": 800})]:
                     page.set_viewport_size(mob_vp)
                     page.wait_for_timeout(220)
                     _assert_no_horizontal_overflow(page, f"AuthPortal Mobile {mob_label}")
                     _assert_visible_buttons_touch_target(page, f"AuthPortal Mobile {mob_label}")
+                    if has_google_cid:
+                        g_btn = page.get_by_role("button", name="Continue with Google")
+                        g_btn.wait_for(timeout=5000)
+                        g_box = g_btn.bounding_box()
+                        assert g_box and g_box["height"] >= 48 and (g_box["x"] + g_box["width"]) <= mob_vp["width"], (
+                            f"Mobile Google redirect button clipped or undersized on {mob_label}: {g_box}"
+                        )
                     mob_auth_pos = page.evaluate(
                         """() => {
                             const ih = window.innerHeight;
@@ -506,6 +530,7 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 page.fill("#auth-password", "Admin@NeuroXAI2026")
                 page.get_by_role("button", name="Sign In to NeuroXAI").click()
                 page.get_by_text("3D Pre-Scan Command Stage").wait_for(timeout=15000)
+                page.get_by_text("GWO 512→197", exact=True).wait_for(timeout=8000)
                 if configured_mongo_url and ".mongodb.net" in configured_mongo_url:
                     page.get_by_text("(Atlas)").wait_for(timeout=10000)
                 _assert_no_horizontal_overflow(page, "Workbench Pre-Scan Stage Desktop")
@@ -606,6 +631,12 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 page.get_by_role("button", name="Save Clinical Notes").click()
                 page.get_by_text("Clinical remarks saved to MongoDB.").wait_for(timeout=10000)
 
+                # Verify active scan snapshot + localStorage persistence before/after reload
+                cached_scan_raw = page.evaluate("() => window.localStorage.getItem('neuroxai_active_scan_cache') || ''")
+                assert "predicted_class" in cached_scan_raw and "gradcam_url" in cached_scan_raw, (
+                    f"Expected cached active scan snapshot in localStorage, got: {cached_scan_raw!r}"
+                )
+
                 # Verify reload retains saved Caliper ROI on active scan
                 page.reload(wait_until="networkidle")
                 page.get_by_role("tab", name="Lesion Caliper").click()
@@ -689,11 +720,44 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 _assert_visible_buttons_touch_target(page, "Scan History Mobile 390x844")
                 page.set_viewport_size({"width": 1440, "height": 900})
 
+                # Verify real Scan History delete (MongoDB + disk removal via DELETE /api/scans/{id})
+                page.fill("#history-search-input", "PHM-GLI-01")
+                page.get_by_text("1 RECORD • LIVE SYNC").wait_for(timeout=8000)
+                hist_del = page.locator("button[aria-label^='Delete scan SCN-']:visible").first
+                hist_del.wait_for(timeout=8000)
+                hist_del.click()
+                hist_confirm = page.locator("button[aria-label^='Confirm delete scan SCN-']:visible").first
+                hist_confirm.wait_for(timeout=5000)
+                hist_confirm.click()
+                page.get_by_text("0 RECORDS • LIVE SYNC").wait_for(timeout=10000)
+                page.fill("#history-search-input", "")
+                page.get_by_text("1 RECORD • LIVE SYNC").wait_for(timeout=10000)
+
                 page.get_by_role("button", name="Model Benchmarks").click()
                 page.get_by_text("4×4 Test Split Confusion Matrix").wait_for(timeout=15000)
+                page.get_by_text("Architecture Ablation & GWO Comparison").wait_for(timeout=8000)
+                page.get_by_text("GWO (512 → 197)", exact=True).wait_for(timeout=8000)
+                assert "GWO (512 → 182)" not in page.content(), "Hardcoded 182 leaked into Benchmarks"
                 chart_count = page.locator(".recharts-wrapper").count()
                 assert chart_count >= 4, f"Expected >=4 Recharts charts, got {chart_count}"
                 _assert_no_horizontal_overflow(page, "Benchmarks Desktop")
+
+                for mob_label, mob_vp in [("390x844", {"width": 390, "height": 844}), ("360x800", {"width": 360, "height": 800})]:
+                    page.set_viewport_size(mob_vp)
+                    page.wait_for_timeout(200)
+                    _assert_no_horizontal_overflow(page, f"Benchmarks Mobile {mob_label}")
+                    _assert_visible_buttons_touch_target(page, f"Benchmarks Mobile {mob_label}")
+                    cm_fits = page.evaluate(
+                        """() => {
+                            const tbl = document.querySelector("section[aria-label='4x4 Confusion Matrix'] table");
+                            if (!tbl) return { ok: false };
+                            const r = tbl.getBoundingClientRect();
+                            return { ok: r.right <= window.innerWidth + 1, width: Math.round(r.width), vw: window.innerWidth };
+                        }"""
+                    )
+                    assert cm_fits["ok"], f"Confusion Matrix overflowed mobile {mob_label}: {cm_fits}"
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.wait_for_timeout(150)
 
                 page.get_by_role("button", name="Admin Control").click()
                 page.get_by_text("Admin Control Center & Clinical Audit").wait_for(timeout=15000)
@@ -803,7 +867,10 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 mobile_drawer.wait_for(timeout=5000)
                 mobile_drawer.get_by_role("button", name="Diagnosis Workbench").click()
                 mobile_drawer.wait_for(state="hidden", timeout=5000)
-                page.get_by_text("3D GRAD-CAM BEACON").wait_for(timeout=10000)
+                # Both prior scans were deleted cleanly in History & Admin -> authentic empty Pre-Scan stage
+                page.get_by_text("3D Pre-Scan Command Stage").wait_for(timeout=10000)
+                page.get_by_role("button", name="Meningioma Phantom").click()
+                page.get_by_text("3D GRAD-CAM BEACON").wait_for(timeout=20000)
                 _assert_no_horizontal_overflow(page, "Workbench Mobile 390x844")
                 _assert_visible_buttons_touch_target(page, "Workbench Mobile 390x844")
 

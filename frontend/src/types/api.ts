@@ -204,6 +204,7 @@ export interface AdminArtifactsStatusResponse {
 export interface HealthStatus {
   status: string;
   model_status?: "ready" | "pending" | string;
+  model_ready?: boolean;
   database?: string;
   database_connected: boolean;
   db_ping_ms?: number | null;
