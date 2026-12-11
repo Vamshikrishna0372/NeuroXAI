@@ -317,7 +317,6 @@ async def reload_admin_artifacts(
 
 @benchmarks_router.get("/benchmarks")
 async def get_model_benchmarks(
-    current_user: Dict[str, Any] = Depends(require_doctor_or_admin),
     predictor: NeuroXAIPredictor = Depends(get_predictor),
 ) -> Dict[str, Any]:
     """Return real exported benchmarks.json (cached 60s) or pending-training status."""

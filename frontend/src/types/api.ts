@@ -226,6 +226,8 @@ export interface GWOConvergencePoint {
 export interface PerClassBenchmark {
   precision: number;
   recall: number;
+  specificity?: number;
+  roc_auc?: number;
   f1_score: number;
   support: number;
 }

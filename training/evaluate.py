@@ -145,14 +145,33 @@ def compute_classification_metrics(
     else:
         macro_roc_auc = None
 
+    cm_total = int(cm.sum())
     per_class: Dict[str, Dict[str, Any]] = {}
     for idx, cls_name in enumerate(class_names):
-        per_class[cls_name] = {
+        tp = int(cm[idx, idx])
+        fn = int(cm[idx, :].sum() - tp)
+        fp = int(cm[:, idx].sum() - tp)
+        tn = max(cm_total - tp - fn - fp, 0)
+        specificity = tn / (tn + fp) if (tn + fp) > 0 else 0.0
+
+        cls_roc_auc: Optional[float] = None
+        binary_true = (y_true_arr == idx).astype(np.int32)
+        if np.unique(binary_true).size == 2:
+            try:
+                cls_roc_auc = float(roc_auc_score(binary_true, safe_probs[:, idx]))
+            except ValueError:
+                cls_roc_auc = None
+
+        entry: Dict[str, Any] = {
             "precision": round(float(precision[idx]), 6),
             "recall": round(float(recall[idx]), 6),
+            "specificity": round(float(specificity), 6),
             "f1_score": round(float(f1[idx]), 6),
             "support": int(support[idx]),
         }
+        if cls_roc_auc is not None:
+            entry["roc_auc"] = round(cls_roc_auc, 6)
+        per_class[cls_name] = entry
 
     return {
         "test_accuracy": round(acc, 6),

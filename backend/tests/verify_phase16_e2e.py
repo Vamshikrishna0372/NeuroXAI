@@ -466,6 +466,12 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 assert "3D Lesion Localization" not in page.content(), "Legacy title suffix still present"
                 _assert_no_horizontal_overflow(page, "Landing Desktop 1440x900")
                 _assert_visible_buttons_touch_target(page, "Landing Desktop 1440x900")
+                landing_scroll = page.evaluate("() => ({ sh: document.documentElement.scrollHeight, ih: window.innerHeight })")
+                assert landing_scroll["sh"] > landing_scroll["ih"], (
+                    f"LandingExperience must scroll cleanly on desktop 1440x900: {landing_scroll}"
+                )
+                page.get_by_text("6-Stage Hybrid Deep Learning & Binary GWO Architecture").wait_for(timeout=5000)
+                page.get_by_text("Built for Multi-Slice Radiology Review & Longitudinal Tracking").wait_for(timeout=5000)
                 page.get_by_role("group", name="Landing 3D Lesion Focus Presets").get_by_role(
                     "button", name="Meningioma"
                 ).click()
@@ -737,6 +743,8 @@ uvicorn.run("app.main:app", host="127.0.0.1", port={backend_port}, log_level="wa
                 page.get_by_text("4×4 Test Split Confusion Matrix").wait_for(timeout=15000)
                 page.get_by_text("Architecture Ablation & GWO Comparison").wait_for(timeout=8000)
                 page.get_by_text("GWO (512 → 197)", exact=True).wait_for(timeout=8000)
+                page.get_by_text("Per-Class Diagnostic Sensitivity, Specificity & ROC-AUC").wait_for(timeout=8000)
+                page.get_by_text("Rel Drop:", exact=False).first.wait_for(timeout=8000)
                 assert "GWO (512 → 182)" not in page.content(), "Hardcoded 182 leaked into Benchmarks"
                 chart_count = page.locator(".recharts-wrapper").count()
                 assert chart_count >= 4, f"Expected >=4 Recharts charts, got {chart_count}"

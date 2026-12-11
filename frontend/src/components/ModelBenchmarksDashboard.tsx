@@ -161,11 +161,57 @@ export function ModelBenchmarksDashboard() {
     gwoAcc: Number((row.gwo_accuracy * 100).toFixed(2)),
   }));
 
+  const cleanRobustness = robustnessData.find((r) =>
+    r.condition.toLowerCase().includes("clean")
+  ) ?? robustnessData[0];
+
+  const robustnessDegradation = robustnessData.map((row) => {
+    const cleanBase = cleanRobustness?.baselineAcc ?? 0;
+    const cleanGwo = cleanRobustness?.gwoAcc ?? 0;
+    const baseRelDrop =
+      cleanBase > 0 ? Math.max(((cleanBase - row.baselineAcc) / cleanBase) * 100, 0) : 0;
+    const gwoRelDrop =
+      cleanGwo > 0 ? Math.max(((cleanGwo - row.gwoAcc) / cleanGwo) * 100, 0) : 0;
+    return {
+      ...row,
+      baseRelDrop,
+      gwoRelDrop,
+    };
+  });
+
   const activeBranchMetrics =
     matrixBranch === "hybrid_gwo"
       ? benchmarks?.hybrid_gwo
       : benchmarks?.baseline_hybrid;
   const confusionMatrix = activeBranchMetrics?.confusion_matrix ?? [];
+  const totalCmSamples = confusionMatrix
+    .flat()
+    .reduce((sum, val) => sum + (Number(val) || 0), 0);
+  const perClassClinicalRows = classKeys.map((clsKey, idx) => {
+    const clsMetrics = activeBranchMetrics?.per_class?.[clsKey];
+    const row = confusionMatrix[idx] ?? [];
+    const tp = Number(row[idx]) || 0;
+    const fn = row.reduce((acc, v, cIdx) => (cIdx === idx ? acc : acc + (Number(v) || 0)), 0);
+    const fp = confusionMatrix.reduce(
+      (acc, cmRow, rIdx) => (rIdx === idx ? acc : acc + (Number(cmRow?.[idx]) || 0)),
+      0
+    );
+    const tn = Math.max(totalCmSamples - tp - fn - fp, 0);
+    const derivedSpecificity = tn + fp > 0 ? tn / (tn + fp) : 0;
+    const specificity =
+      typeof clsMetrics?.specificity === "number" ? clsMetrics.specificity : derivedSpecificity;
+    return {
+      key: clsKey,
+      label: toDisplayClass(clsKey),
+      compactLabel: toCompactClass(clsKey),
+      precision: (clsMetrics?.precision ?? 0) * 100,
+      recall: (clsMetrics?.recall ?? 0) * 100,
+      specificity: specificity * 100,
+      f1: (clsMetrics?.f1_score ?? 0) * 100,
+      rocAuc: typeof clsMetrics?.roc_auc === "number" ? clsMetrics.roc_auc * 100 : null,
+      support: clsMetrics?.support ?? tp + fn,
+    };
+  });
   const maxMatrixCell = Math.max(
     1,
     ...confusionMatrix.flat().map((v) => Number(v) || 0)
@@ -563,10 +609,36 @@ export function ModelBenchmarksDashboard() {
                   </BarChart>
                 </ResponsiveContainer>
               </div>
+
+              {robustnessDegradation.length > 0 && (
+                <div className="mt-4 grid grid-cols-2 gap-2 border-t border-slate-200/70 pt-3.5 sm:grid-cols-4">
+                  {robustnessDegradation.map((item) => (
+                    <div
+                      key={item.condition}
+                      className="rounded-xl border border-slate-200 bg-[#F8FAFC] p-2.5"
+                    >
+                      <div className="truncate text-[11px] font-bold text-slate-800">
+                        {item.condition}
+                      </div>
+                      <div className="mt-1 font-mono-telemetry text-[11px] text-slate-600 tabular-nums">
+                        GWO Acc:{" "}
+                        <span className="font-bold text-[#0F766E]">
+                          {item.gwoAcc.toFixed(1)}%
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-mono-telemetry text-[10px] text-slate-500 tabular-nums">
+                        {item.condition.toLowerCase().includes("clean")
+                          ? "Baseline Reference"
+                          : `Rel Drop: -${item.gwoRelDrop.toFixed(1)}% (vs -${item.baseRelDrop.toFixed(1)}%)`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
 
-          {/* 4x4 Confusion Matrix */}
+          {/* 4x4 Confusion Matrix + Per-Class Specificity & ROC-AUC */}
           <section
             aria-label="4x4 Confusion Matrix"
             className="glass-panel glass-card-hover rounded-2xl p-5 sm:p-6"
@@ -660,6 +732,80 @@ export function ModelBenchmarksDashboard() {
                 </tbody>
               </table>
             </div>
+
+            {/* Per-Class Specificity, Sensitivity, Precision, F1 & ROC-AUC Breakdown */}
+            {perClassClinicalRows.length > 0 && (
+              <div className="mt-5 border-t border-slate-200/80 pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-bold uppercase tracking-wide text-slate-800">
+                      Per-Class Diagnostic Sensitivity, Specificity &amp; ROC-AUC
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-slate-600">
+                      Derived directly from untouched test split confusion counts &amp; exported probabilities
+                    </p>
+                  </div>
+                  <span className="rounded-md border border-teal-200 bg-teal-50 px-2.5 py-1 font-mono-telemetry text-[11px] font-semibold text-teal-900 tabular-nums">
+                    Macro ROC-AUC:{" "}
+                    {((activeBranchMetrics?.macro_roc_auc ?? 0) * 100).toFixed(2)}%
+                  </span>
+                </div>
+
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full table-fixed border-collapse text-left text-[11px] sm:table-auto sm:text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-[#F8FAFC] text-slate-600">
+                        <th className="w-[24%] px-2 py-2 font-semibold sm:w-auto sm:px-3">
+                          Class
+                        </th>
+                        <th className="px-1.5 py-2 text-right font-semibold sm:px-3">
+                          Prec.
+                        </th>
+                        <th className="px-1.5 py-2 text-right font-semibold sm:px-3">
+                          <span className="sm:hidden">Sens.</span>
+                          <span className="hidden sm:inline">Sensitivity (Recall)</span>
+                        </th>
+                        <th className="px-1.5 py-2 text-right font-semibold sm:px-3">
+                          <span className="sm:hidden">Spec.</span>
+                          <span className="hidden sm:inline">Specificity</span>
+                        </th>
+                        <th className="px-1.5 py-2 text-right font-semibold sm:px-3">F1</th>
+                        <th className="hidden px-3 py-2 text-right font-semibold sm:table-cell">
+                          ROC-AUC / Support
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono-telemetry tabular-nums">
+                      {perClassClinicalRows.map((row) => (
+                        <tr key={row.key} className="hover:bg-slate-50/70">
+                          <td className="px-2 py-2 font-sans font-semibold text-slate-900 sm:px-3">
+                            <span className="sm:hidden">{row.compactLabel}</span>
+                            <span className="hidden sm:inline">{row.label}</span>
+                          </td>
+                          <td className="px-1.5 py-2 text-right text-slate-800 sm:px-3">
+                            {row.precision.toFixed(1)}%
+                          </td>
+                          <td className="px-1.5 py-2 text-right text-slate-800 sm:px-3">
+                            {row.recall.toFixed(1)}%
+                          </td>
+                          <td className="px-1.5 py-2 text-right font-bold text-[#0F766E] sm:px-3">
+                            {row.specificity.toFixed(1)}%
+                          </td>
+                          <td className="px-1.5 py-2 text-right font-bold text-slate-900 sm:px-3">
+                            {row.f1.toFixed(1)}%
+                          </td>
+                          <td className="hidden px-3 py-2 text-right text-slate-700 sm:table-cell">
+                            {row.rocAuc !== null
+                              ? `${row.rocAuc.toFixed(2)}% (n=${row.support})`
+                              : `n=${row.support}`}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </section>
         </>
       )}

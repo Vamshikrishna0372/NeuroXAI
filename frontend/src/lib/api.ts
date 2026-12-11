@@ -510,9 +510,12 @@ export const apiClient = {
     return { blob, filename };
   },
 
-  getBenchmarks(): Promise<BenchmarksData> {
+  getBenchmarks(options?: { skipAuth?: boolean }): Promise<BenchmarksData> {
+    const skipAuth = Boolean(options?.skipAuth);
     return requestJson<BenchmarksData>("/api/benchmarks", {
       method: "GET",
+      skipAuth,
+      skipUnauthorizedCallback: skipAuth,
       cacheTtlMs: 60_000,
     });
   },
